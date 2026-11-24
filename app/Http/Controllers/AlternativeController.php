@@ -2,21 +2,23 @@
 
 namespace App\Http\Controllers;
 
-use App\Jobs\ExportJob;
-use App\Models\Job;
-use App\Services\AlternativeFilters;
+use App\Http\Requests\AlternativeReportExcelRequest;
 use App\Http\Requests\SendAlternativeRequest;
 use App\Http\Resources\AlternativeResource;
+use App\Jobs\ExportJob;
 use App\Models\Alternative;
 use App\Models\AlternativeCategory;
+use App\Models\Job;
 use App\Repositories\AlternativeRepository;
-// use App\Services\Erp\ErpWsdlClient;
+use App\Services\AlternativeFilters;
 use App\Services\Erp\RestApi\CreateTransferZonesService;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+
+// use App\Services\Erp\ErpWsdlClient;
 
 class AlternativeController extends CrudController
 {
@@ -45,12 +47,6 @@ class AlternativeController extends CrudController
         return $this->filteredAlternatives($alternatives);
     }
 
-    public function listAllAlternatives()
-    {
-        abort_unless(Auth::user()?->hasRole('super-admin'), 403);
-        return $this->filteredAlternatives(Alternative::query());
-    }
-
     private function filteredAlternatives(Builder $alternatives)
     {
         $alternatives = AlternativeFilters::apply($alternatives, request()->all())->latest()
@@ -59,22 +55,22 @@ class AlternativeController extends CrudController
         return AlternativeResource::collection($alternatives);
     }
 
-    public function reportExcel(Request $request)
+    public function listAllAlternatives()
     {
-        abort_unless($request->user()?->hasRole('super-admin'), 403);
-        $filters = $request->validate([
-            'status' => ['nullable', 'in:success,send,failed'],
-            'item_no' => ['nullable', 'string', 'max:255'],
-            'created_at_from' => ['nullable', 'date'],
-            'created_at_to' => ['nullable', 'date'],
-        ]);
-        $job = Job::query()->create(['type' => 'export-alternatives', 'user_id' => Auth::id(), 'data' => $filters]);
-        ExportJob::dispatch($job->uuid)->afterCommit();
+        abort_unless(Auth::user()?->hasRole('super-admin'), 403);
 
-        return response()->json(['message' => 'درخواست گزارش ثبت شد.', 'data' => [
-            'uuid' => $job->uuid,
-            'tracking_url' => route('alternatives.report.tracking', $job->uuid),
-        ]], 202);
+        return $this->filteredAlternatives(Alternative::query());
+    }
+
+    public function reportExcel(AlternativeReportExcelRequest $request): JsonResponse
+    {
+        $job = Job::query()->create(['type' => 'export-alternatives', 'user_id' => Auth::id(), 'data' => $request->validated()]);
+        ExportJob::dispatch($job->getAttribute('uuid'));
+
+        return response()->json(['message' => 'export job created', 'data' => [
+            'uuid' => $job->getAttribute('uuid'),
+            'tracking_url' => route('job.tracking', $job->getAttribute('uuid')),
+        ]]);
     }
 
     public function sendAlternatives(Alternative $alternative, SendAlternativeRequest $request)
@@ -158,7 +154,7 @@ class AlternativeController extends CrudController
                 documentNo: $parameters['documentNo'],
                 model: $alternative,
             )->sync();
-            if (! $response['success']) {
+            if (!$response['success']) {
                 $alternative->update([
                     'failed_at' => now(),
                     'status' => 'failed',
