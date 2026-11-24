@@ -5,7 +5,6 @@ use App\Http\Controllers\ActionLogController;
 use App\Http\Controllers\AlternativeCategoryController;
 use App\Http\Controllers\AlternativeController;
 use App\Http\Controllers\AlternativeManagementController;
-use App\Http\Controllers\AlternativeReportController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BarcodeController;
 use App\Http\Controllers\BasketController;
@@ -161,9 +160,7 @@ Route::middleware(['auth:sanctum', CheckActiveUserMiddleware::class])->group(fun
     Route::post('/send-alternatives/{alternative}', [AlternativeController::class, 'sendAlternatives'])->name('send-alternatives');
     Route::get('/alternatives-list', [AlternativeController::class, 'listAlternatives'])->name('alternatives-list');
     Route::get('/alternatives-list/all', [AlternativeController::class, 'listAllAlternatives'])->name('alternatives-list.all');
-    Route::get('/alternatives/report', [AlternativeController::class, 'reportExcel'])->name('alternatives.report');
-    Route::get('/alternatives/report/{job}', [AlternativeReportController::class, 'show'])->name('alternatives.report.tracking');
-    Route::get('/alternatives/report/{job}/download', [AlternativeReportController::class, 'download'])->name('alternatives.report.download');
+    Route::get('/report-excel-alternatives', [AlternativeController::class, 'reportExcel'])->name('report-excel-alternatives');
     Route::post('/alternative-category/{alternativeCategory}/assign-item', [AlternativeCategoryController::class, 'assignItem'])->name('alternative-category.assign-item');
     Route::delete('/alternative-category/{alternativeCategory}/delete-item/{erpItemId}', [AlternativeCategoryController::class, 'deleteItem'])->name('alternative-category.delete-item');
     Route::get('/bom-alternatives/{productionOrderNumber}', [AlternativeManagementController::class, 'getBomItems'])->name('get-bom-alternatives');
