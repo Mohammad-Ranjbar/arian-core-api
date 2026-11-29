@@ -86,6 +86,7 @@ class VehicleFaultController extends Controller
             ]);
             $validatedData['vin_type'] = $vehicle->getAttribute('data')['ItemType'];
             $validatedData['production_type'] = $vehicle->getProductionType();
+            $validatedData['location_type'] = $vehicle->is_exit ? 'dpu_off' : 'dpu_in';
             return new VehicleIncidentResource($this->repository->store($validatedData));
         } catch (Exception $exception) {
             return $this->responseError($exception->getMessage(), 500);
