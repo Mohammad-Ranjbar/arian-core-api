@@ -30,7 +30,10 @@ class CustomLocationController extends Controller
             ];
         } elseif ($request->get('type') == 'qc' || $request->get('type') == 'pdi') {
             $data = Station::query()
-                ->with(['workGroupCenter.ProductionLine'])
+                ->with([
+                    'workGroupCenter:id,title,production_line_id',
+                    'workGroupCenter.ProductionLine:id,title'
+                ])
                 ->whereHas('users', fn($query) => $query->where('user_id', Auth::id()))
                 ->get()
                 ->map(function ($station) {
@@ -38,7 +41,8 @@ class CustomLocationController extends Controller
                         'custom_location_type' => Station::class,
                         'custom_location_id' => $station->getAttribute('id'),
                         'title' => $station->getAttribute('title'),
-                        'station' => $station
+                        'work_group_center' => $station->getRelation('workGroupCenter')?->title,
+                        'production_line' => $station->getRelation('workGroupCenter')?->ProductionLine?->title,
                     ];
                 });
         }
