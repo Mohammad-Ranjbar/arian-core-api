@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Casts\Attribute;
-use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -21,7 +20,7 @@ use Illuminate\Support\Facades\Auth;
  */
 class Vehicle extends Model
 {
-    use HasFactory, SoftDeletes;
+    use SoftDeletes;
 
     /**
      * @var bool
@@ -87,7 +86,7 @@ class Vehicle extends Model
         return $this->hasMany(ShortageItem::class, 'vin','vin');
     }
 
-    public function registerShortages()
+    public function registerShortages(): HasMany
     {
         return $this->hasMany(RegisterShortage::class, 'vin','vin');
     }
@@ -132,6 +131,11 @@ class Vehicle extends Model
     public function tracking(): HasMany
     {
         return $this->hasMany(Tracking::class, 'vin');
+    }
+
+    protected function isExit(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->tracking()->where('type', 'exit')->exists());
     }
 
     /**

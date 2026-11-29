@@ -17,6 +17,7 @@ class VehicleIncidentResource extends JsonResource
         return [
             'id' => (int)$this->resource->id,
             'type' => $this->resource->type,
+            'location_type' => $this->resource->location_type,
             'intensity' => $this->resource->intensity,
             'method' => $this->resource->method,
             'description' => $this->resource->description,
