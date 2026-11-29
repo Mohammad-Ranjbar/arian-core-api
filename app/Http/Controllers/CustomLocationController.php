@@ -29,12 +29,16 @@ class CustomLocationController extends Controller
             ]
             ];
         } elseif ($request->get('type') == 'qc' || $request->get('type') == 'pdi') {
-            $data = Station::query()->whereHas('users', fn($query) => $query->where('user_id', Auth::id()))
-                ->get()->map(function ($station) {
+            $data = Station::query()
+                ->with(['workGroupCenter.ProductionLine'])
+                ->whereHas('users', fn($query) => $query->where('user_id', Auth::id()))
+                ->get()
+                ->map(function ($station) {
                     return [
                         'custom_location_type' => Station::class,
-                        'custom_location_id' => $station->id,
-                        'title' => $station->title
+                        'custom_location_id' => $station->getAttribute('id'),
+                        'title' => $station->getAttribute('title'),
+                        'station' => $station
                     ];
                 });
         }
