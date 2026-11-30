@@ -26,7 +26,6 @@ class Kernel extends ConsoleKernel
     protected function schedule(Schedule $schedule): void
     {
         $schedule->command(SyncVehicleAllocationsCommand::class)->everyMinute()->withoutOverlapping();
-        $schedule->command(SyncProductItemsCommand::class)->daily()->at('00:00')->withoutOverlapping();
         $schedule->command(SyncServiceItemsCommand::class)->daily()->at('00:00')->withoutOverlapping();
         $schedule->command(RetryErpJobCommand::class)->everyTenMinutes()->withoutOverlapping();
         $schedule->command(RecoverRestErpJobsCommand::class)->everyFiveMinutes()->withoutOverlapping();
