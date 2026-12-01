@@ -104,7 +104,7 @@ class PrintSynchronousJob implements ShouldQueue
      * @throws MpdfException
      * @throws UnknownTypeException
      */
-    public function otherPrint(Synchronous $synchronous, $ip): void
+    private function otherPrint(Synchronous $synchronous, $ip): void
     {
         $mpdf = new Mpdf([
             'mode' => 'utf-8',
