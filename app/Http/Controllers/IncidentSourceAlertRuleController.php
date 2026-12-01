@@ -5,7 +5,9 @@ namespace App\Http\Controllers;
 use App\Http\Requests\IncidentSourceAlertRuleRequest;
 use App\Http\Resources\IncidentSourceAlertRuleResource;
 use App\Models\IncidentSourceAlertRule;
+use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
@@ -22,6 +24,16 @@ class IncidentSourceAlertRuleController extends Controller
             IncidentSourceAlertRule::query()->with(IncidentSourceAlertRuleResource::RELATIONS)
                 ->latest('id')->paginate(15, page: $validated['page'] ?? 1)
         );
+    }
+
+    public function recipients(Request $request): JsonResponse
+    {
+        $search = $request->validate(['q' => ['nullable', 'string', 'max:100']])['q'] ?? null;
+        $users = User::query()->where('is_active', true)
+            ->when($search !== null, fn ($query) => $query->where('name', 'like', '%'.$search.'%'))
+            ->orderBy('name')->orderBy('id')->limit(20)->get(['id', 'name']);
+
+        return response()->json(['data' => $users]);
     }
 
     public function store(IncidentSourceAlertRuleRequest $request): IncidentSourceAlertRuleResource
@@ -64,9 +76,10 @@ class IncidentSourceAlertRuleController extends Controller
         IncidentSourceAlertRuleRequest $request,
         ?IncidentSourceAlertRule $alertRule = null,
     ): IncidentSourceAlertRuleResource {
-        $data = $request->ruleData();
+        $data = $request->safe()->except(['supervisor_ids', 'manager_ids']);
+        $recipients = $request->safe()->only(['supervisor_ids', 'manager_ids']);
         try {
-            $rule = DB::transaction(function () use ($alertRule, $data) {
+            $rule = DB::transaction(function () use ($alertRule, $data, $recipients) {
                 $rule = $alertRule === null
                     ? new IncidentSourceAlertRule()
                     : IncidentSourceAlertRule::query()->lockForUpdate()->findOrFail($alertRule->id);
@@ -75,11 +88,17 @@ class IncidentSourceAlertRuleController extends Controller
                     $rule->restartCounting();
                 }
                 $rule->save();
+                foreach (IncidentSourceAlertRule::AUDIENCES as $audience) {
+                    if (isset($recipients[$audience.'_ids'])) {
+                        $rule->recipients($audience)->sync($recipients[$audience.'_ids']);
+                    }
+                }
+
                 return $rule->refresh()->load(IncidentSourceAlertRuleResource::RELATIONS);
             }, 3);
         } catch (UniqueConstraintViolationException) {
             throw ValidationException::withMessages([
-                'incident_code' => 'برای این قطعه، ایراد و سطح، قانون دیگری ثبت شده است.',
+                'incident_id' => 'برای این قطعه، ایراد و سطح، قانون دیگری ثبت شده است.',
             ]);
         }
 

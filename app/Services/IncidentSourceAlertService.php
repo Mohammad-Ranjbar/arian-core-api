@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\IncidentSourceAlertDelivery;
 use App\Models\IncidentSourceAlertRule;
+use App\Models\User;
 
 class IncidentSourceAlertService
 {
@@ -32,14 +33,27 @@ class IncidentSourceAlertService
             if ($rule->{$audience.'_alerted'} || $rule->match_count <= $rule->{$audience.'_threshold'}) {
                 continue;
             }
-            foreach (array_keys(IncidentSourceAlertDelivery::CHANNEL_QUEUES) as $channel) {
-                foreach (array_keys($this->configuredRecipients($audience, $channel)) as $hash) {
+            $channels = array_filter(
+                array_keys(IncidentSourceAlertDelivery::CHANNEL_QUEUES),
+                fn (string $channel) => $this->channelEnabled($audience, $channel),
+            );
+            if ($channels === []) {
+                continue;
+            }
+
+            $users = $rule->recipients($audience)->where('users.is_active', true)
+                ->get(['users.id', 'users.is_active', 'users.email', 'users.mobile']);
+            foreach ($users as $user) {
+                foreach ($channels as $channel) {
+                    if ($this->recipientAddress($user, $channel) === null) {
+                        continue;
+                    }
                     IncidentSourceAlertDelivery::query()->create([
                         'rule_id' => $rule->id,
+                        'user_id' => $user->id,
                         'activation' => $rule->activation,
                         'audience' => $audience,
                         'channel' => $channel,
-                        'recipient_hash' => $hash,
                         'message' => $rule->{$audience.'_message'},
                     ]);
                     $rule->{$audience.'_alerted'} = true;
@@ -49,30 +63,21 @@ class IncidentSourceAlertService
         $rule->save();
     }
 
-    /** @return array<string, string> */
-    public function configuredRecipients(string $audience, string $channel): array
+    public function channelEnabled(string $audience, string $channel): bool
     {
-        $settings = config("incident_source_alerts.$audience.$channel");
-        if (($settings['enabled'] ?? false) !== true) {
-            return [];
+        return config("incident_source_alerts.$audience.$channel.enabled") === true;
+    }
+
+    public function recipientAddress(?User $user, ?string $channel): ?string
+    {
+        if (!$user?->is_active) {
+            return null;
         }
 
-        $recipients = [];
-        foreach ($settings['recipients'] ?? [] as $recipient) {
-            if (!is_string($recipient)) {
-                continue;
-            }
-            $recipient = trim($recipient);
-            $valid = match ($channel) {
-                'sms' => preg_match('/\A09[0-9]{9}\z/', $recipient) === 1,
-                'email' => filter_var($recipient, FILTER_VALIDATE_EMAIL) !== false,
-                default => false,
-            };
-            if ($valid) {
-                $recipients[hash_hmac('sha256', $recipient, config('app.key'))] = $recipient;
-            }
-        }
-
-        return $recipients;
+        return match ($channel) {
+            'sms' => preg_match('/\A09[0-9]{9}\z/', trim((string) $user->mobile)) === 1 ? trim($user->mobile) : null,
+            'email' => filter_var(trim((string) $user->email), FILTER_VALIDATE_EMAIL) ?: null,
+            default => null,
+        };
     }
 }
