@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Events\TrackingEvent;
 use App\Http\Resources\TrackingResource;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -35,23 +36,23 @@ class Tracking extends Model
      */
     protected $casts = ['data' => 'json'];
 
-    public static function getReportData(array $data)
+    public static function getReportData(array $data): Collection|LengthAwarePaginator|array
     {
 
         $query = self::query()->with(['vehicle.carModel', 'vehicle.makeCode', 'user', 'model']);
-        if (! empty($data['from'])) {
+        if (!empty($data['from'])) {
             $query = $query->where('created_at', '>=', $data['from']);
         }
-        if (! empty($data['vin'])) {
+        if (!empty($data['vin'])) {
             $query = $query->where('vin', $data['vin']);
         }
-        if (! empty($data['to'])) {
+        if (!empty($data['to'])) {
             $query = $query->where('created_at', '<=', $data['to']);
         }
-        if (! empty($data['type'])) {
-            $query = $query->where('type', $data['type']);
+        if (!empty($data['type'])) {
+            $query = $query->where('type', str()->toLowerCase($data['type']));
         }
-        if (! empty($data['model_type'])) {
+        if (!empty($data['model_type'])) {
             $type = match ($data['model_type']) {
                 'salons' => Salon::class,
                 'production_lines' => ProductionLine::class,
@@ -61,7 +62,7 @@ class Tracking extends Model
             $data['model_type'] = $type;
             $query = $query->where('model_type', $type);
         }
-        if (! empty($data['model_id'])) {
+        if (!empty($data['model_id'])) {
             if (is_array($data['model_id'])) {
                 $query = $query->whereIn('model_id', $data['model_id']);
             } else {
@@ -69,21 +70,21 @@ class Tracking extends Model
             }
 
         }
-        if (! empty($data['user_id'])) {
+        if (!empty($data['user_id'])) {
             $query = $query->where('user_id', $data['user_id']);
         }
-        if (! empty($data['sale_location_ids'])) {
+        if (!empty($data['sale_location_ids'])) {
             $query = $query->whereHas('model', function ($query) use ($data) {
                 $query->whereIn('id', $data['sale_location_ids']);
             });
         }
-        if (! empty($data['make_code_id'])) {
+        if (!empty($data['make_code_id'])) {
             $query = $query->whereHas('vehicle', function ($query) use ($data) {
                 $query->where('make_code_id', $data['make_code_id']);
             });
         }
 
-        if (! empty($data['paginate'])) {
+        if (!empty($data['paginate'])) {
             return $query->latest()->paginate($data['per_page'] ?? 40);
         }
 
@@ -119,7 +120,7 @@ class Tracking extends Model
             ->whereIn('id', $latestIds->toBase())
             ->with([
                 'vehicle:vin,car_model_id,make_code_id',
-                'vehicle.carModel' => fn ($query) => $query->without('locations')->select('id', 'title', 'reference'),
+                'vehicle.carModel' => fn($query) => $query->without('locations')->select('id', 'title', 'reference'),
                 'vehicle.makeCode:id,title,reference',
                 'user:id,name',
             ])
@@ -132,26 +133,26 @@ class Tracking extends Model
     {
         $query = self::query();
 
-        if (! empty($data['from'])) {
+        if (!empty($data['from'])) {
             $query->where('production_tracking.created_at', '>=', $data['from']);
         }
-        if (! empty($data['vin'])) {
+        if (!empty($data['vin'])) {
             $query->where('production_tracking.vin', $data['vin']);
         }
-        if (! empty($data['to'])) {
+        if (!empty($data['to'])) {
             $query->where('production_tracking.created_at', '<=', $data['to']);
         }
-        if (! empty($data['type'])) {
+        if (!empty($data['type'])) {
             $query->where('production_tracking.type', $data['type']);
         }
-        if (! empty($data['user_id'])) {
+        if (!empty($data['user_id'])) {
             $query->where('production_tracking.user_id', $data['user_id']);
         }
 
-        if (! empty($data['make_code_id']) || ! empty($data['car_model_id'])) {
+        if (!empty($data['make_code_id']) || !empty($data['car_model_id'])) {
             $query->whereHas('vehicle', function (Builder $query) use ($data): void {
                 foreach (['make_code_id', 'car_model_id'] as $column) {
-                    if (! empty($data[$column])) {
+                    if (!empty($data[$column])) {
                         $query->where($column, $data[$column]);
                     }
                 }
