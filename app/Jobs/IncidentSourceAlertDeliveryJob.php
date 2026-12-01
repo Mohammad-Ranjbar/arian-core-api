@@ -40,11 +40,12 @@ class IncidentSourceAlertDeliveryJob implements ShouldQueue, ShouldBeUnique
             return;
         }
 
-        $delivery = IncidentSourceAlertDelivery::query()->with('rule')->findOrFail($this->deliveryId);
+        $delivery = IncidentSourceAlertDelivery::query()->with(['rule', 'user:id,is_active,email,mobile'])->findOrFail($this->deliveryId);
         $rule = $delivery->rule;
-        $recipient = $delivery->channel === null ? null
-            : ($alerts->configuredRecipients($delivery->audience, $delivery->channel)[$delivery->recipient_hash] ?? null);
-        if (!$rule?->is_active || $rule->activation !== $delivery->activation || $recipient === null) {
+        $recipient = $alerts->recipientAddress($delivery->user, $delivery->channel);
+        if (!$rule?->is_active || $rule->activation !== $delivery->activation || $recipient === null
+            || !$alerts->channelEnabled($delivery->audience, $delivery->channel)
+            || !$rule->recipients($delivery->audience)->whereKey($delivery->user_id)->exists()) {
             $this->changeStatus('processing', 'cancelled');
 
             return;

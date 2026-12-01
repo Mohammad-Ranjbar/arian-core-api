@@ -33,16 +33,15 @@ class IncidentSourceAlertRulesTest extends TestCase
             'database.connections.sqlite.foreign_key_constraints' => true,
             'cache.default' => 'array',
             'app.key' => 'base64:'.base64_encode(str_repeat('a', 32)),
-            'incident_source_alerts.supervisor.sms.recipients' => ['09120000002'],
-            'incident_source_alerts.manager.sms.recipients' => ['09120000003', '09120000004'],
             'incident_source_alerts.manager.email.enabled' => true,
-            'incident_source_alerts.manager.email.recipients' => ['manager@example.test'],
         ]);
         DB::purge('sqlite');
 
         Schema::create('users', function (Blueprint $table) {
             $table->id();
             $table->string('name');
+            $table->string('mobile')->nullable();
+            $table->string('email')->nullable();
             $table->boolean('is_active')->default(true);
             $table->softDeletes();
         });
@@ -76,11 +75,15 @@ class IncidentSourceAlertRulesTest extends TestCase
             (require database_path('migrations/'.$migration))->up();
         }
         DB::table('elements')->insert(['id' => 1, 'title' => 'قطعه', 'title_en' => 'Part', 'code' => '4402']);
-        DB::table('incidents')->insert(['id' => 1, 'title' => 'ایراد', 'title_en' => 'Fault', 'code' => '0012']);
+        DB::table('incidents')->insert(['id' => 7, 'title' => 'ایراد', 'title_en' => 'Fault', 'code' => '0012']);
         DB::table('car_models')->insert([['id' => 1], ['id' => 2]]);
         DB::table('users')->insert([
-            ['id' => 1, 'name' => 'کاربر'],
-            ['id' => 2, 'name' => 'کاربر بدون دسترسی'],
+            ['id' => 1, 'name' => 'کاربر', 'mobile' => null, 'email' => null, 'is_active' => true, 'deleted_at' => null],
+            ['id' => 2, 'name' => 'سرپرست', 'mobile' => '09120000002', 'email' => null, 'is_active' => true, 'deleted_at' => null],
+            ['id' => 3, 'name' => 'مدیر اول', 'mobile' => '09120000003', 'email' => 'manager@example.test', 'is_active' => true, 'deleted_at' => null],
+            ['id' => 4, 'name' => 'مدیر دوم', 'mobile' => '09120000004', 'email' => null, 'is_active' => true, 'deleted_at' => null],
+            ['id' => 5, 'name' => 'مدیر غیرفعال', 'mobile' => '09120000005', 'email' => null, 'is_active' => false, 'deleted_at' => null],
+            ['id' => 6, 'name' => 'مدیر حذف‌شده', 'mobile' => '09120000006', 'email' => null, 'is_active' => true, 'deleted_at' => now()],
         ]);
         $user = User::findOrFail(1);
         foreach (['index', 'store', 'update', 'destroy'] as $action) {
@@ -89,17 +92,32 @@ class IncidentSourceAlertRulesTest extends TestCase
         $this->actingAs($user);
     }
 
-    public function test_rule_management_preserves_codes_and_keeps_recipients_out_of_the_api(): void
+    public function test_rule_management_uses_catalog_ids_and_returns_current_catalog_details(): void
     {
-        $this->postJson(self::API, $this->payload(['incident_code' => '12']))
-            ->assertUnprocessable()->assertJsonValidationErrors('incident_code');
-        $this->postJson(self::API, $this->payload())->assertCreated()->assertJsonPath('data.incident_code', '0012');
-        $this->postJson(self::API, $this->payload())->assertUnprocessable()->assertJsonValidationErrors('incident_code');
+        $this->getJson('/api/options/elements?q=4402&limit=10')->assertOk()
+            ->assertExactJson([['id' => 1, 'title' => 'قطعه - 4402']]);
+        $this->getJson('/api/options/incidents?q=0012&limit=10')->assertOk()
+            ->assertExactJson([['id' => 7, 'title' => 'ایراد - 0012']]);
+        $this->postJson(self::API, $this->payload(['element_id' => 7, 'incident_id' => 1]))
+            ->assertUnprocessable()->assertJsonValidationErrors(['element_id', 'incident_id']);
+        DB::table('incidents')->insert(['id' => 8, 'title' => 'ایراد حذف‌شده', 'title_en' => 'Deleted', 'code' => '0013', 'deleted_at' => now()]);
+        $this->postJson(self::API, $this->payload(['incident_id' => 8]))
+            ->assertUnprocessable()->assertJsonValidationErrors('incident_id');
+        $this->postJson(self::API, $this->payload())->assertCreated()
+            ->assertJsonPath('data.element_id', 1)->assertJsonPath('data.element', ['id' => 1, 'title' => 'قطعه', 'code' => '4402'])
+            ->assertJsonPath('data.incident_id', 7)->assertJsonPath('data.incident', ['id' => 7, 'title' => 'ایراد', 'code' => '0012'])
+            ->assertJsonPath('data.incident_code', '0012');
+        $this->assertDatabaseHas('incident_source_alert_rules', ['element_id' => 1, 'incident_id' => 7]);
+        $this->postJson(self::API, $this->payload())->assertUnprocessable()->assertJsonValidationErrors('incident_id');
+
+        DB::table('incidents')->where('id', 7)->update(['title' => 'عنوان جدید ایراد', 'code' => '0014']);
         $this->putJson(self::API.'/1', $this->payload(['manager_message' => 'هشدار جدید']))
-            ->assertOk()->assertJsonPath('data.manager_message', 'هشدار جدید');
+            ->assertOk()->assertJsonPath('data.manager_message', 'هشدار جدید')
+            ->assertJsonPath('data.incident_id', 7)->assertJsonPath('data.incident.title', 'عنوان جدید ایراد')
+            ->assertJsonPath('data.incident_code', '0014');
         $this->getJson(self::API)->assertOk()->assertJsonCount(1, 'data')
-            ->assertJsonMissingPath('data.0.supervisors')
-            ->assertJsonMissingPath('data.0.managers')
+            ->assertJsonCount(1, 'data.0.supervisors')
+            ->assertJsonCount(2, 'data.0.managers')
             ->assertDontSee('09120000002')
             ->assertDontSee('manager@example.test');
         $this->actingAs(User::findOrFail(2));
@@ -107,6 +125,27 @@ class IncidentSourceAlertRulesTest extends TestCase
         $this->deleteJson(self::API.'/1')->assertForbidden();
         $this->actingAs(User::findOrFail(1));
         $this->deleteJson(self::API.'/1')->assertNoContent();
+    }
+
+    public function test_recipients_are_separate_user_lists_and_can_be_replaced_or_cleared_independently(): void
+    {
+        $this->getJson(self::API.'/recipients?'.http_build_query(['q' => 'مدیر']))->assertOk()
+            ->assertExactJson(['data' => [['id' => 3, 'name' => 'مدیر اول'], ['id' => 4, 'name' => 'مدیر دوم']]]);
+        $this->postJson(self::API, $this->payload(['supervisor_ids' => [6], 'manager_ids' => [3, 3]]))
+            ->assertUnprocessable()->assertJsonValidationErrors(['supervisor_ids.0', 'manager_ids.1']);
+        $this->postJson(self::API, $this->payload(['supervisor_ids' => [2, 3]]))->assertCreated()
+            ->assertJsonCount(2, 'data.supervisors')->assertJsonCount(2, 'data.managers');
+        $this->assertDatabaseCount('incident_source_alert_recipients', 4);
+
+        $update = $this->payload(['manager_ids' => [4]]);
+        unset($update['supervisor_ids']);
+        $this->putJson(self::API.'/1', $update)->assertOk()
+            ->assertJsonCount(2, 'data.supervisors')->assertJsonPath('data.managers', [['id' => 4, 'name' => 'مدیر دوم']]);
+        $this->putJson(self::API.'/1', $update + ['supervisor_ids' => []])->assertOk()
+            ->assertJsonPath('data.supervisors', [])->assertJsonCount(1, 'data.managers');
+        $this->assertDatabaseCount('incident_source_alert_recipients', 1);
+        $this->actingAs(User::findOrFail(2));
+        $this->getJson(self::API.'/recipients')->assertForbidden();
     }
 
     public function test_only_new_matching_faults_count_and_each_audience_crosses_its_threshold_once(): void
@@ -137,15 +176,16 @@ class IncidentSourceAlertRulesTest extends TestCase
         $this->assertDatabaseCount('incident_source_alert_deliveries', 5);
     }
 
-    public function test_queued_sms_and_email_use_configured_destinations_and_skip_removed_recipients(): void
+    public function test_queued_sms_and_email_use_current_user_contacts_and_skip_removed_recipients(): void
     {
         $this->postJson(self::API, $this->payload())->assertCreated();
         $this->submitFault('a');
         $this->submitFault('b');
         $this->submitFault('c');
-        config(['incident_source_alerts.manager.sms.recipients' => ['09120000003']]);
+        $this->putJson(self::API.'/1', $this->payload(['manager_ids' => [3]]))->assertOk();
+        DB::table('users')->where('id', 3)->update(['mobile' => '09120000103', 'email' => 'updated@example.test']);
         $legacy = IncidentSourceAlertDelivery::query()->create([
-            'rule_id' => 1, 'activation' => 1, 'audience' => 'manager', 'message' => 'هشدار قبلی',
+            'rule_id' => 1, 'activation' => 1, 'audience' => 'manager', 'channel' => 'email', 'message' => 'هشدار قبلی',
         ]);
 
         Queue::fake();
@@ -159,49 +199,55 @@ class IncidentSourceAlertRulesTest extends TestCase
         Http::fake(['sms.test/*' => Http::response([])]);
         $alerts = app(IncidentSourceAlertService::class);
         $managerSms = IncidentSourceAlertDelivery::query()->where('audience', 'manager')
-            ->where('channel', 'sms')->orderBy('id')->get();
-        $email = IncidentSourceAlertDelivery::query()->where('channel', 'email')->sole();
-        foreach ([$managerSms[0], $managerSms[0], $managerSms[1], $email, $email, $legacy] as $delivery) {
+            ->where('channel', 'sms')->get()->keyBy('user_id');
+        $email = IncidentSourceAlertDelivery::query()->where('channel', 'email')->where('user_id', 3)->sole();
+        foreach ([$managerSms[3], $managerSms[3], $managerSms[4], $email, $email, $legacy] as $delivery) {
             (new IncidentSourceAlertDeliveryJob($delivery->id, $delivery->channel))->handle($alerts);
         }
 
         Http::assertSentCount(1);
-        Http::assertSent(fn ($request) => $request['mobile'] === ['09120000003'] && $request['msg'] === ['هشدار مدیر']);
+        Http::assertSent(fn ($request) => $request['mobile'] === ['09120000103'] && $request['msg'] === ['هشدار مدیر']);
         $messages = Mail::mailer('array')->getSymfonyTransport()->messages();
         $this->assertCount(1, $messages);
         $message = $messages->first()->getOriginalMessage();
-        $this->assertSame('manager@example.test', $message->getTo()[0]->getAddress());
+        $this->assertSame('updated@example.test', $message->getTo()[0]->getAddress());
         $this->assertSame('هشدار منشأ ایراد', $message->getSubject());
         $this->assertSame('هشدار مدیر', $message->getTextBody());
-        $this->assertSame('sent', $managerSms[0]->fresh()->status);
-        $this->assertSame('cancelled', $managerSms[1]->fresh()->status);
+        $this->assertSame('sent', $managerSms[3]->fresh()->status);
+        $this->assertSame('cancelled', $managerSms[4]->fresh()->status);
         $this->assertSame('sent', $email->fresh()->status);
         $this->assertSame('cancelled', $legacy->fresh()->status);
     }
 
-    public function test_only_enabled_channels_with_valid_unique_destinations_create_deliveries(): void
+    public function test_only_enabled_channels_and_valid_active_user_contacts_create_deliveries(): void
     {
         config([
             'incident_source_alerts.supervisor.sms.enabled' => false,
             'incident_source_alerts.supervisor.email.enabled' => true,
-            'incident_source_alerts.supervisor.email.recipients' => ['invalid'],
         ]);
-        $this->postJson(self::API, $this->payload())->assertCreated();
+        DB::table('users')->where('id', 2)->update(['email' => 'invalid']);
+        DB::table('users')->where('id', 5)->update(['email' => 'inactive@example.test']);
+        $this->postJson(self::API, $this->payload(['supervisor_ids' => [2, 5]]))->assertCreated();
         $this->submitFault('a');
         $this->submitFault('b');
         $this->assertDatabaseCount('incident_source_alert_deliveries', 0);
 
-        config(['incident_source_alerts.supervisor.email.recipients' => [' supervisor@example.test ', 'supervisor@example.test']]);
+        DB::table('users')->where('id', 2)->update(['email' => 'supervisor@example.test']);
         $this->submitFault('c');
         $this->assertSame(['email'], IncidentSourceAlertDelivery::query()->where('audience', 'supervisor')->pluck('channel')->all());
+        $delivery = IncidentSourceAlertDelivery::query()->where('audience', 'supervisor')->sole();
+        $this->assertSame(2, $delivery->user_id);
+        config(['incident_source_alerts.supervisor.email.enabled' => false]);
+        (new IncidentSourceAlertDeliveryJob($delivery->id, $delivery->channel))->handle(app(IncidentSourceAlertService::class));
+        $this->assertSame('cancelled', $delivery->fresh()->status);
     }
 
     private function payload(array $overrides = []): array
     {
         return array_replace([
-            'element_code' => '4402', 'incident_code' => '0012', 'intensity' => 'V1+',
-            'supervisor_threshold' => 1, 'supervisor_message' => 'هشدار سرپرست',
-            'manager_threshold' => 2, 'manager_message' => 'هشدار مدیر',
+            'element_id' => 1, 'incident_id' => 7, 'intensity' => 'V1+',
+            'supervisor_threshold' => 1, 'supervisor_message' => 'هشدار سرپرست', 'supervisor_ids' => [2],
+            'manager_threshold' => 2, 'manager_message' => 'هشدار مدیر', 'manager_ids' => [3, 4],
         ], $overrides);
     }
 
@@ -212,7 +258,7 @@ class IncidentSourceAlertRulesTest extends TestCase
         $vehicle->setRelation('carModel', (object) ['id' => $modelId]);
         $request = Mockery::mock(VehicleFaultRequest::class);
         $request->shouldReceive('validated')->once()->andReturn([
-            'vin' => $vin, 'element_id' => 1, 'incident_id' => 1, 'type' => 'evaluation', 'intensity' => $intensity,
+            'vin' => $vin, 'element_id' => 1, 'incident_id' => 7, 'type' => 'evaluation', 'intensity' => $intensity,
             'location' => ['custom_location_id' => $modelId, 'custom_location_type' => 'location'],
         ]);
         $response = app(VehicleFaultController::class)->submit($request, $vehicle);

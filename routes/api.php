@@ -394,6 +394,8 @@ Route::middleware(['auth:sanctum', CheckActiveUserMiddleware::class])->group(fun
         Route::prefix('/alert-rules')->name('incident-sources.alert-rules.')->group(function () {
             Route::get('/', [IncidentSourceAlertRuleController::class, 'index'])
                 ->middleware('can:incident-sources.alert-rules.index')->name('index');
+            Route::get('/recipients', [IncidentSourceAlertRuleController::class, 'recipients'])
+                ->middleware('can:incident-sources.alert-rules.index')->name('recipients');
             Route::post('/', [IncidentSourceAlertRuleController::class, 'store'])
                 ->middleware('can:incident-sources.alert-rules.store')->name('store');
             Route::put('/{alertRule}', [IncidentSourceAlertRuleController::class, 'update'])

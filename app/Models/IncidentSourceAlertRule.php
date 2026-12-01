@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class IncidentSourceAlertRule extends Model
 {
@@ -34,6 +35,22 @@ class IncidentSourceAlertRule extends Model
     public function incident(): BelongsTo
     {
         return $this->belongsTo(Incident::class)->withTrashed();
+    }
+
+    public function supervisors(): BelongsToMany
+    {
+        return $this->recipients('supervisor');
+    }
+
+    public function managers(): BelongsToMany
+    {
+        return $this->recipients('manager');
+    }
+
+    public function recipients(string $audience): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'incident_source_alert_recipients', 'rule_id')
+            ->withPivotValue('audience', $audience);
     }
 
     public function restartCounting(): void
