@@ -3,6 +3,7 @@
 namespace App\Console;
 
 use App\Console\Commands\ClearLogCommand;
+use App\Console\Commands\DispatchIncidentSourceAlertsCommand;
 use App\Console\Commands\RetryErpJobCommand;
 use App\Console\Commands\RecoverRestErpJobsCommand;
 use App\Console\Commands\SyncCustomerClubDataCommand;
@@ -26,6 +27,8 @@ class Kernel extends ConsoleKernel
     protected function schedule(Schedule $schedule): void
     {
         $schedule->command(SyncVehicleAllocationsCommand::class)->everyMinute()->withoutOverlapping();
+        $schedule->command(DispatchIncidentSourceAlertsCommand::class)
+            ->everyMinute()->environments(['production'])->withoutOverlapping();
         $schedule->command(SyncServiceItemsCommand::class)->daily()->at('00:00')->withoutOverlapping();
         $schedule->command(RetryErpJobCommand::class)->everyTenMinutes()->withoutOverlapping();
         $schedule->command(RecoverRestErpJobsCommand::class)->everyFiveMinutes()->withoutOverlapping();

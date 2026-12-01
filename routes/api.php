@@ -45,6 +45,7 @@ use App\Http\Controllers\GeneralProductItemController;
 use App\Http\Controllers\GetVehicleCheckListController;
 use App\Http\Controllers\IncidentCategoryController;
 use App\Http\Controllers\IncidentController;
+use App\Http\Controllers\IncidentSourceAlertRuleController;
 use App\Http\Controllers\IncidentSourceHandlingController;
 use App\Http\Controllers\IncomingVehicleController;
 use App\Http\Controllers\InspectionController;
@@ -390,6 +391,19 @@ Route::middleware(['auth:sanctum', CheckActiveUserMiddleware::class])->group(fun
     Route::get('/faults/{type}/report-excel', [VehicleFaultController::class, 'reportExcel']);
 
     Route::prefix('/incident-sources')->group(function () {
+        Route::prefix('/alert-rules')->name('incident-sources.alert-rules.')->group(function () {
+            Route::get('/', [IncidentSourceAlertRuleController::class, 'index'])
+                ->middleware('can:incident-sources.alert-rules.index')->name('index');
+            Route::post('/', [IncidentSourceAlertRuleController::class, 'store'])
+                ->middleware('can:incident-sources.alert-rules.store')->name('store');
+            Route::put('/{alertRule}', [IncidentSourceAlertRuleController::class, 'update'])
+                ->middleware('can:incident-sources.alert-rules.update')->name('update');
+            Route::patch('/{alertRule}/status', [IncidentSourceAlertRuleController::class, 'status'])
+                ->middleware('can:incident-sources.alert-rules.update')->name('status');
+            Route::delete('/{alertRule}', [IncidentSourceAlertRuleController::class, 'destroy'])
+                ->middleware('can:incident-sources.alert-rules.destroy')->name('destroy');
+        });
+
         Route::get('/', [
             VehicleFaultController::class, 'listIncidentSource'
         ])->middleware('can:incident-sources.index')->name('incident-sources.index');

@@ -18,6 +18,7 @@ use App\Models\VehicleIncident;
 use App\Models\WorkGroupCenter;
 use App\Repositories\IncidentSourceRepository;
 use App\Repositories\VehicleIncidentRepository;
+use App\Services\IncidentSourceAlertService;
 use Exception;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
@@ -64,30 +65,37 @@ class VehicleFaultController extends Controller
             if (!$tracking) {
                 return $this->responseError('can not find vehicle location');
             }
-            $checking = VehicleIncident::query()
-                ->where('vin', $vehicle->getAttribute('vin'))
-                ->where('vin_type', $vehicle->getAttribute('data')['ItemType'])
-                ->where('element_id', $validatedData['element_id'])
-                ->where('incident_id', $validatedData['incident_id'])
-                ->where('type', $validatedData['type'])
-                ->whereNull('deleted_at')
-                ->exists();
+            return DB::transaction(function () use ($validatedData, $vehicle, $tracking) {
+                $alerts = app(IncidentSourceAlertService::class);
+                $rule = $alerts->matchingRule($validatedData);
+                $checking = VehicleIncident::query()
+                    ->where('vin', $vehicle->getAttribute('vin'))
+                    ->where('vin_type', $vehicle->getAttribute('data')['ItemType'])
+                    ->where('element_id', $validatedData['element_id'])
+                    ->where('incident_id', $validatedData['incident_id'])
+                    ->where('type', $validatedData['type'])
+                    ->whereNull('deleted_at')
+                    ->exists();
 
-            if ($checking) {
-                return $this->responseError('برای خودرو مورد نظر ایراد و قطعه انتخابی موجود است');
-            }
-            $validatedData['production_tracking_id'] = $tracking->getAttribute('id');
-            $validatedData['custom_location_id'] = $validatedData['location']['custom_location_id'];
-            $validatedData['custom_location_type'] = $validatedData['location']['custom_location_type'];
-            $this->incidentSourceRepository->upsert([
-                'incident_id'  => $validatedData['incident_id'],
-                'element_id'   => $validatedData['element_id'],
-                'car_model_id' => $vehicle->carModel->id,
-            ]);
-            $validatedData['vin_type'] = $vehicle->getAttribute('data')['ItemType'];
-            $validatedData['production_type'] = $vehicle->getProductionType();
-            $validatedData['location_type'] = $vehicle->is_exit ? 'dpu_off' : 'dpu_in';
-            return new VehicleIncidentResource($this->repository->store($validatedData));
+                if ($checking) {
+                    return $this->responseError('برای خودرو مورد نظر ایراد و قطعه انتخابی موجود است');
+                }
+                $validatedData['production_tracking_id'] = $tracking->getAttribute('id');
+                $validatedData['custom_location_id'] = $validatedData['location']['custom_location_id'];
+                $validatedData['custom_location_type'] = $validatedData['location']['custom_location_type'];
+                $this->incidentSourceRepository->upsert([
+                    'incident_id'  => $validatedData['incident_id'],
+                    'element_id'   => $validatedData['element_id'],
+                    'car_model_id' => $vehicle->carModel->id,
+                ]);
+                $validatedData['vin_type'] = $vehicle->getAttribute('data')['ItemType'];
+                $validatedData['production_type'] = $vehicle->getProductionType();
+                $validatedData['location_type'] = $vehicle->is_exit ? 'dpu_off' : 'dpu_in';
+                $fault = $this->repository->store($validatedData);
+                $alerts->recordOccurrence($rule);
+
+                return new VehicleIncidentResource($fault);
+            }, 3);
         } catch (Exception $exception) {
             return $this->responseError($exception->getMessage(), 500);
         }
