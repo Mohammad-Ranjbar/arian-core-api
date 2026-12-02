@@ -74,7 +74,9 @@ class VehicleIncidentRepository extends BaseRepository
             });
         }
 
-        return $query->where('type', $type)->get();
+        return $query->with(['user', 'incident', 'element', 'customLocation', 'incidentCategory'])
+            ->where('type', $type)
+            ->get();
 
 
     }
