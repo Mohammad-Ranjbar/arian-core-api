@@ -21,6 +21,7 @@ use App\Models\ProductionTestResult;
 use App\Models\SaleLocation;
 use App\Models\Vehicle;
 use App\Models\VehicleIncident;
+use App\Models\VehicleTorqueTest;
 use App\Services\Erp\ErpGetVehicleComponent;
 use Exception;
 use Illuminate\Http\JsonResponse;
@@ -340,6 +341,59 @@ class VehicleOverviewController extends Controller
                                     jdate($record->created_at)->toDateTimeString()
                                     : '-',
                                 $record->description
+                            ];
+                        })->all()
+                ],
+                [
+                    'title' => 'گشتاور سنجی',
+                    'type' => 'table',
+                    'heads' => [
+                        'تاریخ ثبت',
+                        'پیچ / اتصال',
+                        'گشتاور ثبت‌شده',
+                        'حداقل گشتاور پیچ',
+                        'حداکثر گشتاور پیچ',
+                        'ایستگاه',
+                        'کد ابزار',
+                        'شماره گروه آزمون',
+                        'تاریخ گروه آزمون',
+                        'ترکمترهای گروه آزمون',
+                        'ثبت‌کننده',
+                        'رده گشتاور',
+                        'کد رنگ',
+                        'توضیحات',
+                    ],
+                    'values' => VehicleTorqueTest::query()
+                        ->with([
+                            'screw.salon',
+                            'screw.torqueMeasuringEquipment',
+                            'torqueTestGroup.torqueMeters',
+                            'user:id,name',
+                        ])
+                        ->where('vin', $vehicle->vin)
+                        ->latest()
+                        ->orderByDesc('id')
+                        ->get()
+                        ->map(function (VehicleTorqueTest $record) {
+                            $screw = $record->screw;
+                            $group = $record->torqueTestGroup;
+                            $meters = $group?->torqueMeters->pluck('code')->implode('، ');
+
+                            return [
+                                $record->created_at ? jdate($record->created_at)->toDateTimeString() : '-',
+                                $screw?->title ?? '-',
+                                $record->value,
+                                $screw?->min ?? '-',
+                                $screw?->max ?? '-',
+                                $screw?->salon?->title ?? '-',
+                                $screw?->torqueMeasuringEquipment?->title ?? '-',
+                                $record->torque_test_group_id ?? '-',
+                                $group?->date ? jdate($group->date)->toDateString() : '-',
+                                $meters ?: '-',
+                                $record->user?->name ?? '-',
+                                $record->range_color ?? '-',
+                                $record->range_code ?? '-',
+                                $record->description ?? '-',
                             ];
                         })->all()
                 ],
