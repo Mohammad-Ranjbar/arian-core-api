@@ -43,7 +43,7 @@ class ExportFaultService extends BaseExporterService
 
         $fileName = 'export-faults-'.$this->type.'-' . Str::uuid() . '.xlsx';
         $path = '/public/exports/' . $fileName;
-        Excel::store(new FaultReportExport($rows, $eventData), $path);
+        Excel::store(new FaultReportExport($rows, $eventData, qc: $this->type === 'qc'), $path);
         return $fileName;
 
     }
