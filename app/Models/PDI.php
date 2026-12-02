@@ -17,7 +17,7 @@ class PDI extends Model
         'pdi_result',
         'pdi_result_description',
         'pdi_result_description_2',
-
+        'mileage'
     ];
 
     const  array HEADING_ENGINE = [
