@@ -56,9 +56,11 @@ class PdiImport implements ToCollection, WithStartRow, WithMapping
                $data = PDI::query()->create([
                    'vin' => $vin,
                    'pdi_result' => $row['pdi_result'],
+                   'mileage' => $row['mileage'],
                    'pdi_result_description' => $row['pdi_result_description'],
                    'pdi_result_description_2' => $row['pdi_result_description_2'] ?? '',
                    'user_id' => $userId,
+
                 ]);
 
                 $response =  PDIController::sendPDIToErp($vin,$data->toArray());
