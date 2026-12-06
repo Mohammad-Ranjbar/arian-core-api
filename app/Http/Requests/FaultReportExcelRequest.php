@@ -36,6 +36,7 @@ class FaultReportExcelRequest extends FormRequest
             'incident_category_id' => 'nullable|exists:incident_categories,id',
             'vin_type' => 'nullable|array',
             'production_type' => 'nullable|array',
+            'location_type' => 'nullable|in:dpu_in,dpu_off',
         ];
     }
 
