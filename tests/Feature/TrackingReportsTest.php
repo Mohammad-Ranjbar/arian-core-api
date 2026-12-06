@@ -138,6 +138,16 @@ class TrackingReportsTest extends TestCase
         $this->assertSame($originalFilters, $filters);
     }
 
+    public function test_general_report_matches_lowercase_pbs_records_for_uppercase_filter(): void
+    {
+        $pbs = $this->tracking(['type' => 'pbs']);
+        $this->tracking(['type' => 'exit']);
+
+        $rows = Tracking::getReportData(['type' => 'PBS']);
+
+        $this->assertSame([$pbs], $rows->pluck('id')->all());
+    }
+
     public function test_exit_report_selects_latest_timestamp_then_highest_id_per_vin(): void
     {
         $this->tracking(['created_at' => '2026-11-01 11:00:00']);

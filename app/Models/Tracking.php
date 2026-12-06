@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasOneThrough;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Str;
 
 class Tracking extends Model
 {
@@ -50,7 +51,7 @@ class Tracking extends Model
             $query = $query->where('created_at', '<=', $data['to']);
         }
         if (!empty($data['type'])) {
-            $query = $query->where('type', str()->toLowerCase($data['type']));
+            $query = $query->where('type', Str::lower($data['type']));
         }
         if (!empty($data['model_type'])) {
             $type = match ($data['model_type']) {
