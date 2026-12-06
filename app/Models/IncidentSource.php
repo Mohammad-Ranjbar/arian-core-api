@@ -27,8 +27,8 @@ class IncidentSource extends Model
     {
         return [
             'carModel' => fn ($query) => $query->without('locations')->select(['id', 'title']),
-            'element:id,title',
-            'incident:id,title',
+            'element:id,title,code',
+            'incident:id,title,code',
             'selections:id,incident_source_id,model_type,model_id,user_id,created_at',
             'selections.model' => fn (MorphTo $relation) => $relation->morphWith([
                 WorkGroupCenter::class => ['ProductionLine:id,title'],

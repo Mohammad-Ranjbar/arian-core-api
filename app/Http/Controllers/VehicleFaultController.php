@@ -180,7 +180,7 @@ class VehicleFaultController extends Controller
      */
     public function listIncidentSource(): JsonResponse|AnonymousResourceCollection
     {
-        return $this->incidentSourcesFor();
+        return $this->incidentSourcesFor(includeVehicleIncidents: true);
     }
 
     public function locationIncidentSources(Location $location): AnonymousResourceCollection
@@ -193,14 +193,25 @@ class VehicleFaultController extends Controller
         return $this->incidentSourcesFor(['model_type' => 'work_group_centers', 'model_id' => $workGroupCenter->getKey()]);
     }
 
-    private function incidentSourcesFor(array $routeFilters = []): AnonymousResourceCollection
+    private function incidentSourcesFor(
+        array $routeFilters = [],
+        bool $includeVehicleIncidents = false,
+    ): AnonymousResourceCollection
     {
+        $idRules = ['sometimes', 'bail', 'integer', 'min:1'];
         $validated = request()->validate([
             'model_type' => ['sometimes', 'bail', 'string', Rule::in(array_keys(IncidentSourceSelection::MODEL_TYPES))],
-            'model_id' => ['sometimes', 'bail', 'integer', 'min:1'],
+            'model_id' => $idRules,
+            'element_id' => $idRules,
+            'elemet_id' => $idRules,
+            'incident_id' => $idRules,
+            'car_model_id' => $idRules,
+            'make_code_id' => $idRules,
             'paginate' => ['sometimes', 'integer', 'min:1', 'max:100'],
             'page' => ['sometimes', 'integer', 'min:1'],
         ], [
+            'integer' => ':attribute باید عدد صحیح باشد.',
+            'min' => ':attribute باید بزرگ‌تر از صفر باشد.',
             'model_type.string' => 'نوع منشأ ایراد باید رشتهٔ متنی باشد.',
             'model_type.in' => 'نوع منشأ ایراد باید مرکز گروه کاری یا موقعیت باشد.',
             'model_id.integer' => 'شناسهٔ منشأ ایراد باید عدد صحیح باشد.',
@@ -210,11 +221,24 @@ class VehicleFaultController extends Controller
             'paginate.max' => 'تعداد رکورد در هر صفحه نباید بیشتر از ۱۰۰ باشد.',
             'page.integer' => 'شمارهٔ صفحه باید عدد صحیح باشد.',
             'page.min' => 'شمارهٔ صفحه باید حداقل ۱ باشد.',
+        ], [
+            'element_id' => 'شناسهٔ قطعه',
+            'elemet_id' => 'شناسهٔ قطعه',
+            'incident_id' => 'شناسهٔ ایراد',
+            'car_model_id' => 'شناسهٔ مدل خودرو',
+            'make_code_id' => 'شناسهٔ کد ساخت',
         ]);
 
-        return IncidentSourceResource::collection(
-            $this->incidentSourceRepository->paginateForResource((int) ($validated['paginate'] ?? 15), array_replace($validated, $routeFilters))
+        $sources = $this->incidentSourceRepository->paginateForResource(
+            (int) ($validated['paginate'] ?? 15),
+            array_replace($validated, $routeFilters),
         );
+
+        if ($includeVehicleIncidents && request()->user()->can('incident-sources.vins.index')) {
+            $this->incidentSourceRepository->loadLatestVehicleIncident($sources->getCollection(), request()->user());
+        }
+
+        return IncidentSourceResource::collection($sources);
     }
 
 
