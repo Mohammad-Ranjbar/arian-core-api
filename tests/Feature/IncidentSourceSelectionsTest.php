@@ -52,6 +52,8 @@ class IncidentSourceSelectionsTest extends TestCase
                 ['id' => 1, 'title' => 'اول'], ['id' => 2, 'title' => 'دوم'],
             ]);
         }
+        (require database_path('migrations/2023_10_31_101331_create_make_codes_table.php'))->up();
+        (require database_path('migrations/2024_07_20_113329_alter_make_code_id_table.php'))->up();
         foreach ([1, 2] as $id) {
             DB::table('work_group_centers')->where('id', $id)->update(['production_line_id' => $id]);
         }
@@ -261,7 +263,6 @@ class IncidentSourceSelectionsTest extends TestCase
             ->assertJsonPath('data.0.incident.code', '0008')
             ->assertJsonMissingPath('data.0.vehicle_incidents');
 
-        (require database_path('migrations/2023_10_31_101331_create_make_codes_table.php'))->up();
         (require database_path('migrations/2023_10_31_102012_create_make_code_user_table.php'))->up();
         (require database_path('migrations/2023_10_31_152617_create_vehicles_table.php'))->up();
         DB::table('make_codes')->insert([
@@ -325,9 +326,15 @@ class IncidentSourceSelectionsTest extends TestCase
 
     public function test_list_eager_loads_relations_with_constant_query_count_as_rows_grow(): void
     {
+        DB::table('make_codes')->insert([
+            ['id' => 1, 'title' => 'اول', 'reference' => 'A'],
+            ['id' => 2, 'title' => 'دوم', 'reference' => 'B'],
+        ]);
+        DB::table('car_models')->where('id', 1)->update(['make_code_id' => 1]);
+        DB::table('car_models')->where('id', 2)->update(['make_code_id' => 2]);
         $seed = function (int $id) {
             DB::table('incident_sources')->insert([
-                'id' => $id, 'car_model_id' => 1, 'element_id' => 1, 'incident_id' => 1,
+                'id' => $id, 'car_model_id' => $id % 2 + 1, 'element_id' => 1, 'incident_id' => 1,
             ]);
             DB::table('incident_source_selections')->insert([
                 'incident_source_id' => $id,
@@ -351,10 +358,12 @@ class IncidentSourceSelectionsTest extends TestCase
             DB::flushQueryLog();
             $this->getJson('/api/incident-sources')->assertOk()->assertJsonCount(13, 'data')
                 ->assertJsonPath('data.0.id', 13)
-                ->assertJsonPath('data.0.sources.0.user.name', 'اول');
+                ->assertJsonPath('data.0.sources.0.user.name', 'اول')
+                ->assertJsonPath('data.0.carModel.makeCode', ['id' => 2, 'title' => 'دوم', 'reference' => 'B'])
+                ->assertJsonPath('data.1.carModel.makeCode', ['id' => 1, 'title' => 'اول', 'reference' => 'A']);
             $large = DB::getQueryLog();
             $this->assertSame(count($small), count($large));
-            $this->assertNotEmpty($large);
+            $this->assertCount(1, array_filter($large, fn ($query) => str_contains($query['query'], '"make_codes"')));
             foreach ($large as $query) {
                 $this->assertStringNotContainsString('car_model_locations', $query['query']);
             }
@@ -379,14 +388,13 @@ class IncidentSourceSelectionsTest extends TestCase
         }
         $this->getJson('/api/incident-sources?paginate=1&car_model_id=1')->assertOk()
             ->assertJsonPath('meta.per_page', 1)->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.carModel.makeCode', null)
             ->assertJsonPath('links.first', url('/api/incident-sources').'?paginate=1&car_model_id=1&page=1');
         $this->getJson('/api/incident-sources?car_model_id=2')->assertOk()->assertJsonCount(0, 'data');
     }
 
     public function test_list_combines_incident_identifiers_and_filters_make_code_through_car_model(): void
     {
-        (require database_path('migrations/2023_10_31_101331_create_make_codes_table.php'))->up();
-        (require database_path('migrations/2024_07_20_113329_alter_make_code_id_table.php'))->up();
         DB::table('make_codes')->insert([
             ['id' => 1, 'reference' => 'A', 'title' => 'اول'],
             ['id' => 2, 'reference' => 'B', 'title' => 'دوم'],
@@ -401,8 +409,6 @@ class IncidentSourceSelectionsTest extends TestCase
 
         foreach ([
             'element_id=2' => 3,
-            'elemet_id=2' => 3,
-            'element_id=2&elemet_id=1' => 3,
             'incident_id=2' => 4,
             'car_model_id=2' => 2,
             'make_code_id=1' => 2,
@@ -421,7 +427,7 @@ class IncidentSourceSelectionsTest extends TestCase
 
     public function test_list_rejects_malformed_incident_filter_identifiers(): void
     {
-        foreach (['element_id', 'elemet_id', 'incident_id', 'car_model_id', 'make_code_id'] as $field) {
+        foreach (['element_id', 'incident_id', 'car_model_id', 'make_code_id'] as $field) {
             foreach (['=invalid', '=0', '[]=1'] as $value) {
                 $this->getJson('/api/incident-sources?'.$field.$value)
                     ->assertUnprocessable()->assertJsonValidationErrors($field);

@@ -33,6 +33,8 @@ class IncidentSourceResource extends JsonResource
             ];
         })->values();
         $first = $sources->first();
+        $carModel = $this->resource->carModel;
+        $makeCode = $carModel?->makeCode;
 
         return [
             'id' => $this->resource->id,
@@ -40,8 +42,13 @@ class IncidentSourceResource extends JsonResource
             'element_id' => $this->resource->element_id,
             'incident_id' => $this->resource->incident_id,
             'carModel' => [
-                'id' => $this->resource->carModel?->id,
-                'title' => $this->resource->carModel?->title,
+                'id' => $carModel?->id,
+                'title' => $carModel?->title,
+                'makeCode' => $makeCode ? [
+                    'id' => $makeCode->id,
+                    'title' => $makeCode->title,
+                    'reference' => $makeCode->reference,
+                ] : null,
             ],
             'element' => [
                 'id' => $this->resource->element?->id,
