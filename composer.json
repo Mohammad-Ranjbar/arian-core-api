@@ -23,8 +23,7 @@
         "pion/laravel-chunk-upload": "^1.5",
         "predis/predis": "^2.2",
         "sentry/sentry-laravel": "^4.27",
-        "spatie/laravel-permission": "^6.0",
-        "vladimir-yuldashev/laravel-queue-rabbitmq": "^13.3"
+        "spatie/laravel-permission": "^6.0"
     },
     "require-dev": {
         "fakerphp/faker": "^1.9.1",
@@ -74,6 +73,9 @@
         "allow-plugins": {
             "pestphp/pest-plugin": true,
             "php-http/discovery": true
+        },
+        "platform": {
+            "php": "8.3.27"
         }
     },
     "minimum-stability": "stable",
