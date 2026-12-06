@@ -96,12 +96,14 @@ sudo pm2 describe laravel-rabbitmq
 sudo pm2 logs laravel-horizon --lines 100 --nostream
 ```
 
-برنچ باید `BC` باشد. در `.env`، `APP_ENV=production` و در نصب Horizon،
-`QUEUE_CONNECTION=redis` لازم است. اگر اتصال عمومی فعلاً `rabbitmq` است، پیش از
-تغییر، مسیرهای RabbitMQ و فرمان process مربوط به آن را بررسی کنید؛ Horizon پیام‌های
-RabbitMQ را مصرف نمی‌کند. consumer RabbitMQ باید اتصال خودش را صریح انتخاب کند.
-از روی `pm2 list` نمی‌توان فرمان آن process را تشخیص داد. این اصلاح consumer آن
-را تغییر نمی‌دهد و اتصال Redis را روی همه dispatchها تحمیل نمی‌کند.
+برنچ باید `BC` باشد. برای تولید و مصرف جاب‌های Horizon، در `.env` سرور
+`APP_ENV=production` و `QUEUE_CONNECTION=redis` را تنظیم کنید.
+
+درایور RabbitMQ از پروژه حذف شده است. پیش از نصب وابستگی‌های نسخه جدید، فرمان و مسیر
+اجرای `laravel-rabbitmq` را با `pm2 describe` بررسی کنید. اگر این فرایند متعلق به همین
+پروژه است، ارسال جاب‌های جدید به RabbitMQ را متوقف کنید، جاب‌های در انتظار، فعال و
+ناموفق را با نسخه قبلی تعیین تکلیف کنید و سپس worker مربوط به RabbitMQ را متوقف کنید.
+جاب‌های قبلی در RabbitMQ باقی می‌مانند و workerهای Redis فقط صف‌های Redis را مصرف می‌کنند.
 
 ظرفیت production مستقیماً در `config/horizon.php` تنظیم شده است؛ برای تغییر ظرفیت،
 مقادیر `minProcesses` و `maxProcesses` هر supervisor را همان‌جا ویرایش کنید و همیشه
@@ -155,11 +157,10 @@ php artisan horizon:status
 sudo pm2 logs laravel-horizon --lines 100 --nostream
 ```
 
-حذف process در این مرحله فقط ثبت process Horizon در PM2 را عوض می‌کند؛ باید جاب‌های
-فعال تمام شده باشند. سرویس‌های io-script، laravel-rabbitmq و nuxt-front در این فرمان‌ها
-تغییر نمی‌کنند. queue و داده‌های Redis پاک نمی‌شوند. اگر PM2 envهایی به process قبلی
-تزریق می‌کرد، قبل از حذف آن‌ها را به تنظیم deployment منتقل کنید؛ فایل پیشنهادی شامل
-رمز یا مسیر حدسی سرور نیست.
+پس از اتمام جاب‌های فعال، فرمان‌های بالا ثبت process Horizon را در PM2 به‌روزرسانی
+می‌کنند. مراحل توقف worker قدیمی RabbitMQ در بخش پیش‌نیازهای استقرار آمده است.
+اگر PM2 متغیرهای محیطی به process قبلی تزریق می‌کرد، قبل از حذف process آن‌ها را به
+تنظیمات استقرار منتقل کنید.
 
 PM2 به‌صورت پیش‌فرض SIGINT می‌فرستد. فرمان Horizon در نسخه نصب‌شده این signal را
 برای توقف graceful master مدیریت می‌کند؛ ولی فرستادن SIGINT به کل درخت processها
