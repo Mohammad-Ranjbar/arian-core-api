@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -19,6 +20,11 @@ class CarModel extends Model
         'cabin_serial_chr_2',
         'production',
     ];
+
+    public function makeCode(): BelongsTo
+    {
+        return $this->belongsTo(MakeCode::class);
+    }
 
     public function bodyOptions(): BelongsToMany
     {

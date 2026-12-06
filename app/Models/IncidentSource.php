@@ -26,7 +26,8 @@ class IncidentSource extends Model
     public static function resourceRelations(): array
     {
         return [
-            'carModel' => fn ($query) => $query->without('locations')->select(['id', 'title']),
+            'carModel' => fn ($query) => $query->without('locations')->select(['id', 'title', 'make_code_id']),
+            'carModel.makeCode:id,title,reference',
             'element:id,title,code',
             'incident:id,title,code',
             'selections:id,incident_source_id,model_type,model_id,user_id,created_at',
