@@ -16,6 +16,7 @@ use App\Models\Vehicle;
 use App\Services\Erp\ErpGetBOMFromProductionOrderNumber;
 use App\Services\Erp\RestApi\ProductionPostingBINsService;
 use Exception;
+use Illuminate\Support\Facades\DB;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use Throwable;
@@ -50,41 +51,56 @@ class ProductionLineTrackingService extends BaseTrackingService
 
     public function submitSynchronous(string $vin, $productionLineId): void
     {
+        DB::transaction(function () use ($vin, $productionLineId): void {
+            $synchronousTypes = SynchronousType::query()
+                ->where('production_line_id', $productionLineId)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+            $vehicle = Vehicle::query()->find($vin);
 
-        $synchronousTypes = SynchronousType::query()->where('production_line_id', $productionLineId)->get();
-        $vehicle = Vehicle::query()->find($vin);
+            foreach ($synchronousTypes as $synchronousType) {
+                $item = $synchronousType->items()
+                    ->where('car_model_id', $vehicle->getAttribute('car_model_id'))
+                    ->where('is_active', true)
+                    ->first();
 
-        foreach ($synchronousTypes as $synchronousType) {
-            $synchronous = Synchronous::query()->where('capacity', '>', 0)->where('synchronous_type_id',
-                $synchronousType->id)->first();
-            $item = $synchronousType->items()->where('car_model_id',
-                $vehicle->getAttribute('car_model_id'))->where('is_active', true)->first();
+                if (! $item) {
+                    continue;
+                }
 
-            if (!$item) {
-                continue;
-            }
-            if (!$synchronous) {
-                $counter = Synchronous::query()->where('synchronous_type_id', $synchronousType->id)->max('counter') + 1;
+                $synchronous = Synchronous::query()
+                    ->where('capacity', '>', 0)
+                    ->where('synchronous_type_id', $synchronousType->id)
+                    ->lockForUpdate()
+                    ->first();
+                if (! $synchronous) {
+                    $lastCounter = Synchronous::query()
+                        ->where('synchronous_type_id', $synchronousType->id)
+                        ->orderByDesc('counter')
+                        ->lockForUpdate()
+                        ->value('counter');
 
-                $synchronous = Synchronous::query()->create([
-                    'synchronous_type_id' => $synchronousType->id, 'counter' => $counter,
-                    'capacity' => $synchronousType->qty,
+                    $synchronous = Synchronous::query()->create([
+                        'synchronous_type_id' => $synchronousType->id,
+                        'counter' => $lastCounter + 1,
+                        'capacity' => $synchronousType->qty,
+                    ]);
+                }
+
+                SynchronousItem::query()->create([
+                    'synchronous_id' => $synchronous->getKey(),
+                    'vin' => $vin,
+                    'erp_product_item_id' => $item->getAttribute('erp_product_item_id'),
+                    'cross_reference' => $item->getAttribute('cross_reference'),
                 ]);
+                $synchronous->decrement('capacity');
 
+                if ((int) $synchronous->getAttribute('capacity') === 0) {
+                    PrintSynchronousJob::dispatch($synchronous->getKey())->afterCommit();
+                }
             }
-
-            SynchronousItem::query()->create([
-                'synchronous_id' => $synchronous->getAttribute('id'), 'vin' => $vin,
-                'erp_product_item_id' => $item->getAttribute('erp_product_item_id'),
-                'cross_reference' => $item->getAttribute('cross_reference'),
-            ]);
-            $synchronous->decrement('capacity');
-
-            dispatch(new PrintSynchronousJob($synchronous->getAttribute('id')));
-
-        }
-
-
+        });
     }
 
     /**

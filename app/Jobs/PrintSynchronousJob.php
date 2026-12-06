@@ -3,18 +3,18 @@
 namespace App\Jobs;
 
 use App\Models\Synchronous;
-use App\Services\RawPrinterService;
+use App\Services\PdfPrinter;
+use App\Services\PrintJobLogger;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Str;
 use Mpdf\Mpdf;
-use Mpdf\MpdfException;
 use Picqer\Barcode\BarcodeGeneratorPNG;
 use Picqer\Barcode\Exceptions\UnknownTypeException;
+use Throwable;
 
 class PrintSynchronousJob implements ShouldQueue
 {
@@ -35,10 +35,9 @@ class PrintSynchronousJob implements ShouldQueue
     }
 
     /**
-     * @throws MpdfException
      * @throws UnknownTypeException
      */
-    public function handle(): void
+    public function handle(PdfPrinter $printer): void
     {
         /** @var Synchronous $synchronous */
         $synchronous = Synchronous::query()->findOrFail($this->id);
@@ -48,38 +47,33 @@ class PrintSynchronousJob implements ShouldQueue
         if (! filter_var($ip, FILTER_VALIDATE_IP)) {
             return;
         }
-        if ($synchronous->getAttribute('capacity') !== 0) {
+        if ((int) $synchronous->getAttribute('capacity') !== 0) {
             return;
         }
 
         if ($type === 'engine') {
-            $this->enginePrint($synchronous, $ip);
+            $this->enginePrint($printer, $synchronous, $ip);
         }
         if ($type === 'other') {
-            $this->otherPrint($synchronous, $ip);
+            $this->otherPrint($printer, $synchronous, $ip);
         }
 
     }
 
+    public function failed(Throwable $exception): void
+    {
+        app(PrintJobLogger::class)->error('چاپ سنکرون ناموفق بود.', $exception, [
+            'job' => self::class,
+            'queue' => $this->queue,
+            'synchronous_id' => $this->id,
+        ]);
+    }
+
     /**
-     * @throws MpdfException
      * @throws UnknownTypeException
      */
-    private function enginePrint(Synchronous $synchronous, $ip): void
+    private function enginePrint(PdfPrinter $printer, Synchronous $synchronous, string $ip): void
     {
-
-        $mpdf = new Mpdf([
-            'mode' => 'utf-8',
-            'format' => [100, 50],
-            'tempDir' => storage_path('app/mpdf_temp'),
-            'default_font' => 'xbriyaz',
-            'margin_left' => 0,
-            'margin_right' => 0,
-            'margin_top' => 5,
-            'margin_bottom' => 0,
-            'margin_header' => 0,
-            'margin_footer' => 0,
-        ]);
         $generator = new BarcodeGeneratorPNG;
         $item = $synchronous->SynchronousItems()->first();
         $barcode = $generator->getBarcode($item->vehicle->vin, $generator::TYPE_CODE_128, 1.6, 20);
@@ -94,25 +88,24 @@ class PrintSynchronousJob implements ShouldQueue
             'time' => Carbon::now()->format('H:i'),
             'number' => $synchronous->getAttribute('number'),
         ])->render();
-        $mpdf->WriteHTML($content);
-        $path = storage_path('synchronous-'.$synchronous->getAttribute('id').'-'.Str::uuid().'.pdf');
-        $mpdf->Output($path, 'F');
-        $this->sendToPrinter($ip, $path);
+        $printer->send($ip, [
+            'mode' => 'utf-8',
+            'format' => [100, 50],
+            'default_font' => 'xbriyaz',
+            'margin_left' => 0,
+            'margin_right' => 0,
+            'margin_top' => 5,
+            'margin_bottom' => 0,
+            'margin_header' => 0,
+            'margin_footer' => 0,
+        ], fn (Mpdf $mpdf) => $mpdf->WriteHTML($content));
     }
 
     /**
-     * @throws MpdfException
      * @throws UnknownTypeException
      */
-    private function otherPrint(Synchronous $synchronous, $ip): void
+    private function otherPrint(PdfPrinter $printer, Synchronous $synchronous, string $ip): void
     {
-        $mpdf = new Mpdf([
-            'mode' => 'utf-8',
-            'format' => 'A4',
-            'tempDir' => storage_path('app/mpdf_temp'),
-            'default_font' => 'xbriyaz',
-            'orientation' => 'L',
-        ]);
         $generator = new BarcodeGeneratorPNG;
         $barcode = $generator->getBarcode($synchronous->getAttribute('id'), $generator::TYPE_CODE_128);
         $barcodeImage = base64_encode($barcode);
@@ -135,21 +128,14 @@ class PrintSynchronousJob implements ShouldQueue
                 ];
             })->all(),
         ])->render();
-        $mpdf->SetDirectionality('rtl');
-        $mpdf->WriteHTML($content);
-        $path = storage_path('synchronous-'.$synchronous->getAttribute('id').'-'.Str::uuid().'.pdf');
-        $mpdf->Output($path, 'F');
-        $this->sendToPrinter($ip, $path);
-    }
-
-    private function sendToPrinter(string $ip, string $path): void
-    {
-        try {
-            app(RawPrinterService::class)->sendFile($ip, $path);
-        } finally {
-            if (is_file($path)) {
-                unlink($path);
-            }
-        }
+        $printer->send($ip, [
+            'mode' => 'utf-8',
+            'format' => 'A4',
+            'default_font' => 'xbriyaz',
+            'orientation' => 'L',
+        ], function (Mpdf $mpdf) use ($content): void {
+            $mpdf->SetDirectionality('rtl');
+            $mpdf->WriteHTML($content);
+        });
     }
 }
