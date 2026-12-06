@@ -52,7 +52,7 @@ class VehicleIncidentRepository extends BaseRepository
             $query = $query->whereIn('incident_id',  $data['incident_id']);
         }
         if (!empty($data['location_type'])) {
-            $query = $query->whereIn('location_type',  $data['location_type']);
+            $query = $query->where('location_type',  $data['location_type']);
         }
         if (!empty($data['incident_category_id'])) {
             $query = $query->where('incident_category_id',  $data['incident_category_id']);
