@@ -5,9 +5,11 @@ namespace Tests\Feature;
 use App\Models\User;
 use App\Services\EngineNumberLabelPrinter;
 use App\Services\RawPrinterService;
+use Closure;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Spatie\Permission\Models\Permission;
@@ -34,15 +36,37 @@ class EnterEnginePrintLabelTest extends TestCase
             $table->boolean('is_active')->default(true);
             $table->softDeletes();
         });
-        Schema::create('enter_engines', function (Blueprint $table): void {
-            $table->id();
-            $table->string('engine_no');
-        });
-        (require database_path('migrations/2023_10_29_103259_create_permission_tables.php'))->up();
+        foreach ([
+            '2023_10_29_103259_create_permission_tables.php',
+            '2023_10_31_101331_create_make_codes_table.php',
+            '2023_10_31_102012_create_make_code_user_table.php',
+            '2023_11_01_090721_create_salons_table.php',
+            '2023_11_01_100949_create_production_lines_table.php',
+            '2023_11_01_110055_create_work_group_centers_table.php',
+            '2023_01_03_110522_create_locations_table.php',
+            '2024_02_18_095359_create_location_user_table.php',
+            '2024_03_02_113319_create_send_erps_table.php',
+            '2025_07_30_085303_create_vin_engines_table.php',
+            '2025_08_02_145324_create_enter_engines_table.php',
+            '2025_09_28_125016_alter_enter_engines_table.php',
+            '2025_09_29_095518_alter_enter_engines_table.php',
+        ] as $migration) {
+            (require database_path('migrations/'.$migration))->up();
+        }
         DB::table('users')->insert(['id' => 1, 'name' => 'Print operator']);
-        DB::table('enter_engines')->insert(['id' => 7, 'engine_no' => '00123ABC456789']);
+        DB::table('salons')->insert(['id' => 1, 'title' => 'Salon']);
+        DB::table('production_lines')->insert(['id' => 1, 'title' => 'Engine line', 'salon_id' => 1]);
+        DB::table('make_codes')->insert(['id' => 1, 'title' => 'Make code', 'reference' => 'MC1']);
+        DB::table('enter_engines')->insert([
+            'id' => 7,
+            'engine_no' => '00123ABC456789',
+            'production_line_id' => 1,
+            'make_code_id' => 1,
+            'user_id' => 1,
+        ]);
         $user = User::findOrFail(1);
         $user->givePermissionTo(Permission::create(['name' => 'enter-engines.print', 'guard_name' => 'web']));
+        $user->givePermissionTo(Permission::create(['name' => 'enter-engines.store', 'guard_name' => 'web']));
         $this->actingAs($user);
 
         $this->printer = new class extends RawPrinterService
@@ -51,8 +75,11 @@ class EnterEnginePrintLabelTest extends TestCase
 
             public bool $fail = false;
 
+            public ?Closure $beforeSend = null;
+
             public function sendData(string $ip, string $data): void
             {
+                $this->beforeSend?->__invoke();
                 $this->sent[] = ['ip' => $ip, 'data' => $data];
 
                 if ($this->fail) {
@@ -61,6 +88,65 @@ class EnterEnginePrintLabelTest extends TestCase
             }
         };
         $this->app->instance(RawPrinterService::class, $this->printer);
+    }
+
+    public function test_store_sends_label_after_registering_the_engine(): void
+    {
+        $this->app['auth']->user()->revokePermissionTo('enter-engines.print');
+        $this->printer->beforeSend = function (): void {
+            $this->assertDatabaseHas('enter_engines', ['engine_no' => '000123ABC', 'counter' => 1]);
+        };
+
+        $this->storeEngine('000123ABC')
+            ->assertCreated()
+            ->assertJsonPath('data.engine_no', '000123ABC')
+            ->assertJsonPath('print.sent', true);
+
+        $this->assertSame([[
+            'ip' => '192.168.147.193',
+            'data' => app(EngineNumberLabelPrinter::class)->renderTspl('000123ABC'),
+        ]], $this->printer->sent);
+    }
+
+    public function test_store_returns_the_created_engine_when_the_printer_fails(): void
+    {
+        $this->printer->fail = true;
+
+        $this->storeEngine('000123ABC')
+            ->assertCreated()
+            ->assertJsonPath('data.engine_no', '000123ABC')
+            ->assertJsonPath('print.sent', false)
+            ->assertJsonPath('print.message', 'ارسال لیبل به چاپگر انجام نشد؛ تنظیمات، ارتباط و وضعیت چاپگر را بررسی کنید.');
+
+        $this->assertDatabaseHas('enter_engines', ['engine_no' => '000123ABC']);
+        $this->assertCount(1, $this->printer->sent);
+    }
+
+    public function test_store_reports_unprintable_engine_numbers_without_losing_the_registration(): void
+    {
+        $this->storeEngine('موتور۱۲۳')
+            ->assertCreated()
+            ->assertJsonPath('print.sent', false)
+            ->assertJsonPath('print.message', 'شماره موتور باید شامل حروف لاتین، اعداد یا علائم قابل چاپ باشد.');
+
+        $this->assertDatabaseHas('enter_engines', ['engine_no' => 'موتور۱۲۳']);
+        $this->assertSame([], $this->printer->sent);
+    }
+
+    public function test_store_does_not_send_a_label_for_a_duplicate_engine(): void
+    {
+        $this->storeEngine('00123ABC456789')->assertUnprocessable()->assertJsonValidationErrors('engine_no');
+
+        $this->assertSame([], $this->printer->sent);
+    }
+
+    private function storeEngine(string $engineNumber): TestResponse
+    {
+        return $this->postJson('/api/enter-engines', [
+            'engine_no' => $engineNumber,
+            'production_line_id' => 1,
+            'make_code_id' => 1,
+        ]);
     }
 
     public function test_sends_one_100_by_20_mm_tspl_label(): void

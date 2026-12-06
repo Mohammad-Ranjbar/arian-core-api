@@ -16,10 +16,14 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Pipeline;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
+use Throwable;
 
 class EnterEngineController extends Controller
 {
+    private const PRINT_FAILURE_MESSAGE = 'ارسال لیبل به چاپگر انجام نشد؛ تنظیمات، ارتباط و وضعیت چاپگر را بررسی کنید.';
+
     /**
      * @throws AuthorizationException
      */
@@ -59,7 +63,7 @@ class EnterEngineController extends Controller
             report($exception);
 
             return response()->json([
-                'message' => 'ارسال لیبل به چاپگر انجام نشد؛ تنظیمات، ارتباط و وضعیت چاپگر را بررسی کنید.',
+                'message' => self::PRINT_FAILURE_MESSAGE,
             ], 502);
         }
 
@@ -74,16 +78,32 @@ class EnterEngineController extends Controller
         ]);
     }
 
-    public function store(StoreEnterEngineRequest $request): EnterEngineResource|JsonResponse
+    public function store(StoreEnterEngineRequest $request, EngineNumberLabelPrinter $printer): EnterEngineResource|JsonResponse
     {
         try {
-            $data = EnterEngine::query()->create($request->validated());
-            return EnterEngineResource::make($data);
+            $enterEngine = EnterEngine::query()->create($request->validated());
         } catch (Exception $exception) {
             return response()->json([
                 'message' => $exception->getMessage()
             ]);
         }
+
+        $print = ['sent' => true];
+
+        try {
+            $printer->print($enterEngine->engine_no);
+        } catch (Throwable $exception) {
+            report($exception);
+
+            $print = [
+                'sent' => false,
+                'message' => $exception instanceof ValidationException
+                    ? $exception->getMessage()
+                    : self::PRINT_FAILURE_MESSAGE,
+            ];
+        }
+
+        return EnterEngineResource::make($enterEngine)->additional(['print' => $print]);
     }
 
     public function sendPrinter(EnterEngine $enterEngine): JsonResponse
