@@ -9,14 +9,14 @@
     <tr>
         <td>
             شماره سنکرون
-            {{$number}}
+            <?= e($number) ?>
         </td>
         <td>
             عنوان سنکرون
-            {{$title}}
+            <?= e($title) ?>
         </td>
         <td>
-            <img src="{{$barcode}}" alt=""/>
+            <img src="<?= e($barcode) ?>" alt=""/>
         </td>
     </tr>
 </table>
@@ -36,14 +36,14 @@
         <th style="text-align: center">تاریخ خروج</th>
         <th style="text-align: center">زمان خروج</th>
     </tr>
-    @foreach($items as $key=>$row)
-        <tr class="{{$key%2 ? 'odd' : 'even'}}">
-            <td style="text-align: center">{{$key+1}}</td>
-            @foreach($row as $column)
-                <td style="text-align: center">{{$column}}</td>
-            @endforeach
+    <?php foreach ($items as $key => $row): ?>
+        <tr class="<?= $key % 2 ? 'odd' : 'even' ?>">
+            <td style="text-align: center"><?= $key + 1 ?></td>
+            <?php foreach ($row as $column): ?>
+                <td style="text-align: center"><?= e($column) ?></td>
+            <?php endforeach; ?>
         </tr>
-    @endforeach
+    <?php endforeach; ?>
 </table>
 </body>
 </html>
