@@ -203,7 +203,6 @@ class VehicleFaultController extends Controller
             'model_type' => ['sometimes', 'bail', 'string', Rule::in(array_keys(IncidentSourceSelection::MODEL_TYPES))],
             'model_id' => $idRules,
             'element_id' => $idRules,
-            'elemet_id' => $idRules,
             'incident_id' => $idRules,
             'car_model_id' => $idRules,
             'make_code_id' => $idRules,
@@ -223,7 +222,6 @@ class VehicleFaultController extends Controller
             'page.min' => 'شمارهٔ صفحه باید حداقل ۱ باشد.',
         ], [
             'element_id' => 'شناسهٔ قطعه',
-            'elemet_id' => 'شناسهٔ قطعه',
             'incident_id' => 'شناسهٔ ایراد',
             'car_model_id' => 'شناسهٔ مدل خودرو',
             'make_code_id' => 'شناسهٔ کد ساخت',
