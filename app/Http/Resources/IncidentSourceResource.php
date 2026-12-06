@@ -46,12 +46,15 @@ class IncidentSourceResource extends JsonResource
             'element' => [
                 'id' => $this->resource->element?->id,
                 'title' => $this->resource->element?->title,
+                'code' => $this->resource->element?->code,
             ],
             'incident' => [
                 'id' => $this->resource->incident?->id,
                 'title' => $this->resource->incident?->title,
+                'code' => $this->resource->incident?->code,
             ],
 
+            'vehicle_incidents' => VehicleIncidentDetailsResource::collection($this->whenLoaded('vehicleIncidents')),
             'sources' => $sources,
             // Preserve the legacy response keys using the first selection.
             'model_type' => $first['model_type'] ?? '',

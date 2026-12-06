@@ -39,6 +39,9 @@ class IncidentSourceSelectionsTest extends TestCase
             Schema::create($name, function (Blueprint $table) use ($name) {
                 $table->id();
                 $table->string('title');
+                if (in_array($name, ['elements', 'incidents'], true)) {
+                    $table->string('code')->nullable();
+                }
                 if ($name === 'work_group_centers') {
                     $table->unsignedBigInteger('production_line_id')->nullable();
                 }
@@ -241,7 +244,83 @@ class IncidentSourceSelectionsTest extends TestCase
             ->assertJsonPath('data.sources.0.source', '')
             ->assertJsonPath('data.sources.0.user_id', 2)
             ->assertJsonPath('data.sources.0.user', null)
-            ->assertJsonPath('data.element.id', null);
+            ->assertJsonPath('data.element.id', null)
+            ->assertJsonPath('data.element.code', null);
+    }
+
+    public function test_list_returns_catalog_codes_and_the_latest_readable_occurrence_for_each_source(): void
+    {
+        DB::table('elements')->where('id', 1)->update(['code' => '0042']);
+        DB::table('incidents')->where('id', 1)->update(['code' => '0008']);
+        DB::table('incident_sources')->insert([
+            ['id' => 2, 'car_model_id' => 2, 'element_id' => 1, 'incident_id' => 1],
+            ['id' => 3, 'car_model_id' => 1, 'element_id' => 2, 'incident_id' => 2],
+        ]);
+        $this->getJson('/api/incident-sources?element_id=1&car_model_id=1')->assertOk()
+            ->assertJsonPath('data.0.element.code', '0042')
+            ->assertJsonPath('data.0.incident.code', '0008')
+            ->assertJsonMissingPath('data.0.vehicle_incidents');
+
+        (require database_path('migrations/2023_10_31_101331_create_make_codes_table.php'))->up();
+        (require database_path('migrations/2023_10_31_102012_create_make_code_user_table.php'))->up();
+        (require database_path('migrations/2023_10_31_152617_create_vehicles_table.php'))->up();
+        DB::table('make_codes')->insert([
+            ['id' => 1, 'reference' => 'A', 'title' => 'اول'],
+            ['id' => 2, 'reference' => 'B', 'title' => 'دوم'],
+        ]);
+        DB::table('make_code_user')->insert(['make_code_id' => 1, 'user_id' => 1]);
+        DB::table('vehicles')->insert([
+            ['vin' => 'VIN1', 'production_order_number' => 'ORDER1', 'car_model_id' => 1, 'make_code_id' => 1, 'deleted_at' => null],
+            ['vin' => 'VIN2', 'production_order_number' => 'ORDER2', 'car_model_id' => 2, 'make_code_id' => 1, 'deleted_at' => null],
+            ['vin' => 'DENIED', 'production_order_number' => 'ORDER3', 'car_model_id' => 1, 'make_code_id' => 2, 'deleted_at' => null],
+            ['vin' => 'DELETED', 'production_order_number' => 'ORDER4', 'car_model_id' => 1, 'make_code_id' => 1, 'deleted_at' => now()],
+        ]);
+        Schema::create('vehicle_incidents', function (Blueprint $table) {
+            $table->id();
+            $table->string('vin');
+            $table->string('type');
+            $table->string('intensity')->nullable();
+            $table->text('description')->nullable();
+            $table->unsignedBigInteger('element_id');
+            $table->unsignedBigInteger('incident_id');
+            $table->string('location_type')->nullable();
+            $table->softDeletes();
+            $table->timestamps();
+        });
+        $fault = [
+            'vin' => 'VIN1', 'type' => 'qc', 'intensity' => 'major', 'description' => 'شرح رخداد',
+            'element_id' => 1, 'incident_id' => 1, 'location_type' => 'dpu_in', 'created_at' => now(),
+        ];
+        foreach ([
+            [],
+            [],
+            ['vin' => 'VIN2'],
+            ['element_id' => 2],
+            ['incident_id' => 2],
+            ['deleted_at' => now()],
+            ['type' => 'evaluation'],
+            ['vin' => 'DENIED'],
+            ['vin' => 'DELETED'],
+            ['created_at' => now()->subDay()],
+        ] as $overrides) {
+            DB::table('vehicle_incidents')->insert(array_replace($fault, $overrides));
+        }
+        foreach (['incident-sources.vins.index', 'vehicles.faults.qc.index'] as $name) {
+            User::findOrFail(1)->givePermissionTo(Permission::create(['name' => $name, 'guard_name' => 'web']));
+        }
+        $this->actingAs(User::findOrFail(1));
+
+        $this->getJson('/api/incident-sources')->assertOk()
+            ->assertJsonPath('data.0.id', 3)
+            ->assertJsonPath('data.0.vehicle_incidents', [])
+            ->assertJsonPath('data.1.id', 2)
+            ->assertJsonPath('data.1.vehicle_incidents.*.id', [3])
+            ->assertJsonPath('data.2.id', 1)
+            ->assertJsonPath('data.2.vehicle_incidents.*.id', [2])
+            ->assertJsonPath('data.2.vehicle_incidents.0.vin', 'VIN1')
+            ->assertJsonPath('data.2.vehicle_incidents.0.description', 'شرح رخداد')
+            ->assertJsonPath('data.2.vehicle_incidents.0.intensity', 'major')
+            ->assertJsonPath('data.2.vehicle_incidents.0.location_type', 'dpu_in');
     }
 
     public function test_list_eager_loads_relations_with_constant_query_count_as_rows_grow(): void
@@ -302,6 +381,52 @@ class IncidentSourceSelectionsTest extends TestCase
             ->assertJsonPath('meta.per_page', 1)->assertJsonPath('meta.total', 1)
             ->assertJsonPath('links.first', url('/api/incident-sources').'?paginate=1&car_model_id=1&page=1');
         $this->getJson('/api/incident-sources?car_model_id=2')->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_list_combines_incident_identifiers_and_filters_make_code_through_car_model(): void
+    {
+        (require database_path('migrations/2023_10_31_101331_create_make_codes_table.php'))->up();
+        (require database_path('migrations/2024_07_20_113329_alter_make_code_id_table.php'))->up();
+        DB::table('make_codes')->insert([
+            ['id' => 1, 'reference' => 'A', 'title' => 'اول'],
+            ['id' => 2, 'reference' => 'B', 'title' => 'دوم'],
+        ]);
+        DB::table('car_models')->where('id', 1)->update(['make_code_id' => 2]);
+        DB::table('car_models')->where('id', 2)->update(['make_code_id' => 1]);
+        DB::table('incident_sources')->insert([
+            ['id' => 2, 'car_model_id' => 2, 'element_id' => 1, 'incident_id' => 1],
+            ['id' => 3, 'car_model_id' => 1, 'element_id' => 2, 'incident_id' => 1],
+            ['id' => 4, 'car_model_id' => 1, 'element_id' => 1, 'incident_id' => 2],
+        ]);
+
+        foreach ([
+            'element_id=2' => 3,
+            'elemet_id=2' => 3,
+            'element_id=2&elemet_id=1' => 3,
+            'incident_id=2' => 4,
+            'car_model_id=2' => 2,
+            'make_code_id=1' => 2,
+        ] as $query => $id) {
+            $this->getJson('/api/incident-sources?'.$query)->assertOk()
+                ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id);
+        }
+
+        $query = 'element_id=1&incident_id=1&car_model_id=1&make_code_id=2&paginate=1';
+        $this->getJson('/api/incident-sources?'.$query)->assertOk()
+            ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', 1)
+            ->assertJsonPath('links.first', url('/api/incident-sources').'?'.$query.'&page=1');
+        $this->getJson('/api/incident-sources?car_model_id=1&make_code_id=1')
+            ->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_list_rejects_malformed_incident_filter_identifiers(): void
+    {
+        foreach (['element_id', 'elemet_id', 'incident_id', 'car_model_id', 'make_code_id'] as $field) {
+            foreach (['=invalid', '=0', '[]=1'] as $value) {
+                $this->getJson('/api/incident-sources?'.$field.$value)
+                    ->assertUnprocessable()->assertJsonValidationErrors($field);
+            }
+        }
     }
 
     public function test_list_filters_all_selections_by_type_and_exact_id(): void
