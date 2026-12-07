@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -13,6 +14,14 @@ class IncidentSourceHandling extends Model
     protected $fillable = ['incident_source_id', 'incident_source_selection_id', 'model_type', 'model_id', 'source_created_at', 'selection_created_at', 'status'];
 
     protected $casts = ['source_created_at' => 'datetime', 'selection_created_at' => 'datetime'];
+
+    protected $appends = ['can_transfer'];
+
+    protected function canTransfer(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->incident_source_selection_id !== null
+            && trim((string) $this->action?->description) === '');
+    }
 
     public function selection(): BelongsTo
     {

@@ -21,13 +21,38 @@ class IncidentSourceHandlingController extends Controller
     {
         $handlings = IncidentSourceHandling::query()
             ->where('incident_source_id', $incidentSource->id)
-            ->with(['action.user:id,name', 'events.user:id,name', 'model' => function (MorphTo $morphTo) {
-                $morphTo->constrain([
-                    Location::class => fn ($query) => $query->select(['id', 'title']),
-                    WorkGroupCenter::class => fn ($query) => $query->withTrashed()->select(['id', 'title']),
-                ]);
-            }])
+            ->with(['action.user:id,name', 'events.user:id,name'])
             ->orderBy('id')->get();
+
+        $unhandledSelections = $incidentSource->selections()
+            ->whereNotIn('id', $handlings->pluck('incident_source_selection_id')->filter())
+            ->get();
+
+        foreach ($unhandledSelections as $selection) {
+            $handling = new IncidentSourceHandling;
+            $handling->forceFill([
+                'id' => null,
+                'incident_source_id' => $incidentSource->id,
+                'incident_source_selection_id' => $selection->id,
+                'model_type' => $selection->model_type,
+                'model_id' => $selection->model_id,
+                'source_created_at' => $incidentSource->created_at,
+                'selection_created_at' => $selection->created_at,
+                'status' => 'pending',
+                'created_at' => null,
+                'updated_at' => null,
+            ]);
+            $handling->setRelation('action', null);
+            $handling->setRelation('events', collect());
+            $handlings->push($handling);
+        }
+
+        $handlings->load(['model' => function (MorphTo $morphTo) {
+            $morphTo->constrain([
+                Location::class => fn ($query) => $query->select(['id', 'title']),
+                WorkGroupCenter::class => fn ($query) => $query->withTrashed()->select(['id', 'title']),
+            ]);
+        }]);
 
         $handlings->each(function (IncidentSourceHandling $handling) {
             $handling->setAttribute('title', $handling->model?->title);
@@ -107,6 +132,12 @@ class IncidentSourceHandlingController extends Controller
                 $handling->action()->create(['description' => $data['description'], 'user_id' => $request->user()->id]);
                 $handling->status = 'action_taken';
             } elseif ($event === 'transferred') {
+                if (! $handling->loadMissing('action')->can_transfer) {
+                    throw ValidationException::withMessages([
+                        'status' => 'برای این منشأ ایراد توضیح اقدام ثبت شده است و امکان انتقال وجود ندارد.',
+                    ]);
+                }
+
                 $model = new (IncidentSourceSelection::MODEL_TYPES[$data['model_type']]);
                 $destination = $model->newQuery()->find($data['model_id']);
                 if (! $destination) {

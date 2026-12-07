@@ -47,6 +47,10 @@ Accept: application/json
       "car_model_id": 3,
       "element_id": 5,
       "incident_id": 7,
+      "man": true,
+      "method": false,
+      "material": false,
+      "machine": false,
       "carModel": { "id": 3, "title": "مدل خودرو" },
       "element": { "id": 5, "title": "قطعه" },
       "incident": { "id": 7, "title": "ایراد" },
@@ -101,6 +105,30 @@ Accept: application/json
 - فیلدهای سطح اول `model_type`، `model_id` و `source` برای سازگاری با پاسخ قدیمی، از **اولین** عضو `sources` ساخته می‌شوند و لزوماً همان انتخاب مربوط به شناسه مسیر نیستند. اگر انتخابی نباشد مقدارشان رشته خالی است.
 - نوع و شناسه از مسیر تعیین می‌شوند. در صورت ارسال `model_type` یا `model_id` در query، این پارامترها ابتدا اعتبارسنجی می‌شوند، ولی مقدار معتبرشان جایگزین نوع و شناسه مسیر نمی‌شود؛ ارسال آن‌ها برای این دو مسیر لازم نیست.
 
+## ثبت دسته‌های علت ایراد
+
+| فیلد | عنوان |
+|---|---|
+| `man` | نیروی انسانی |
+| `method` | روش |
+| `material` | مواد و قطعات |
+| `machine` | تجهیزات |
+
+هر چهار فیلد مستقل‌اند و در سطح رکورد `IncidentSource` با مقدار بولی `true` یا `false` برمی‌گردند. مقدار پیش‌فرض هر چهار فیلد `false` است. این فیلدها در پاسخ نمایش، فهرست و ویرایش منشأ ایراد در دسترس‌اند.
+
+برای ویرایش از `PUT /api/incident-sources/{incidentSource}` با مجوز `incident-sources.update` استفاده کنید. هر فیلد دسته که در درخواست حذف شود، مقدار قبلی خود را حفظ می‌کند. برای برداشتن یک دسته، مقدار `false` را صریح بفرستید. ارسال `sources` الزامی است و باید شامل فهرست کامل انتخاب‌هایی باشد که می‌خواهید نگه دارید. ارسال `sources: []` تمام انتخاب‌ها را حذف می‌کند.
+
+```http
+PUT /api/incident-sources/42
+Authorization: Bearer {token}
+Accept: application/json
+Content-Type: application/json
+
+{"sources":[{"model_type":"locations","model_id":1}],"man":true,"method":false,"material":true,"machine":false}
+```
+
+پاسخ موفق `200 OK` رکورد به‌روزشده را در `data` برمی‌گرداند. مقدار نامعتبر با `422` و خطا در `errors.<field>` برمی‌گردد.
+
 ## خطاها
 
 | وضعیت | کاربرد |
@@ -147,14 +175,14 @@ Content-Type: application/json
 | `pending` | رسیدگی هنوز شروع نشده است. نبود رکورد رسیدگی برای انتخاب نیز به معنی این وضعیت است. | مشاهده، شروع یا انتقال |
 | `viewed` | مشاهده ثبت شده و رسیدگی هنوز شروع نشده است. | شروع یا انتقال |
 | `in_progress` | رسیدگی شروع شده است. | ثبت اقدام یا انتقال |
-| `action_taken` | اقدام ثبت شده است. | انتقال؛ ثبت اقدام یا شروع مجدد مجاز نیست. |
+| `action_taken` | اقدام ثبت شده است. | مشاهده |
 | `transferred` | مسئولیت انتقال داده شده و انتخاب قبلی حذف شده است. | تاریخچه از مسیر `handlings` قابل مشاهده است؛ عملیات روی انتخاب حذف‌شده `404` می‌دهد. |
 
 - شروع رسیدگی بدون ثبت مشاهده نیز مجاز است. مشاهده در هر مرحله‌ای که انتخاب هنوز وجود داشته باشد قابل ثبت است و اگر وضعیت پیشرفته‌تر باشد آن را به `viewed` بازنمی‌گرداند؛ مشاهده تکراری رویداد جدید ایجاد نمی‌کند.
-- انتقال محدود به مراحل قبل از ثبت اقدام نیست. انتقال به یک `IncidentSource` دیگر انجام نمی‌شود؛ یک انتخاب مقصد جدید زیر همان رکورد ساخته می‌شود.
+- انتقال برای انتخاب فعالِ بدون توضیح اقدام مجاز است. انتقال یک انتخاب مقصد جدید زیر همان `IncidentSource` می‌سازد.
 - نوع رویدادها `viewed`، `started`، `action` و `transferred` است. هنگام ثبت اولین عملیات، رکورد رسیدگی ساخته می‌شود؛ رویداد جداگانه‌ای با عنوان ثبت ایراد ساخته نمی‌شود. `source_created_at` و `selection_created_at` به‌ترتیب زمان ایجاد `IncidentSource` و انتخاب منشأ هستند و الزاماً زمان ثبت ایراد خودرو نیستند.
 
-### دریافت تاریخچه رسیدگی‌ها
+### دریافت وضعیت و تاریخچه رسیدگی‌ها
 
 **Permission:** `incident-sources.handlings.index`
 
@@ -164,7 +192,7 @@ Authorization: Bearer {token}
 Accept: application/json
 ```
 
-پاسخ نمونه `200 OK`، شامل رسیدگی‌های ایجادشده برای منشأهای این رکورد و مرتب‌شده با `id` صعودی:
+پاسخ `200 OK` ابتدا رکوردهای ذخیره‌شده را به ترتیب `id` صعودی و سپس انتخاب‌های فعالِ بدون رکورد رسیدگی را به ترتیب شناسه انتخاب برمی‌گرداند.
 
 ```json
 {
@@ -179,6 +207,7 @@ Accept: application/json
       "source_created_at": "2026-11-28T07:00:00.000000Z",
       "selection_created_at": "2026-11-28T07:30:00.000000Z",
       "status": "viewed",
+      "can_transfer": true,
       "created_at": "2026-11-28T08:00:00.000000Z",
       "updated_at": "2026-11-28T08:00:00.000000Z",
       "action": null,
@@ -194,12 +223,47 @@ Accept: application/json
           "user": {"id": 4, "name": "نام کاربر"}
         }
       ]
+    },
+    {
+      "id": null,
+      "incident_source_id": 42,
+      "incident_source_selection_id": 92,
+      "model_type": "App\\Models\\Location",
+      "model_id": 2,
+      "title": "موقعیت دوم",
+      "source_created_at": "2026-11-28T07:00:00.000000Z",
+      "selection_created_at": "2026-11-28T07:30:00.000000Z",
+      "status": "pending",
+      "created_at": null,
+      "updated_at": null,
+      "action": null,
+      "events": [],
+      "can_transfer": true
     }
   ]
 }
 ```
 
-این مسیر صفحه‌بندی ندارد. `title` عنوان فعلی موقعیت یا مرکز گروه کاری است؛ اگر منشأ در دسترس نباشد مقدار آن `null` است. عنوان مرکز گروه کاری soft-deleted نیز در صورت وجود رکورد نمایش داده می‌شود. عنوان از رکورد فعلی خوانده می‌شود، نه نسخه‌ای از عنوان هنگام ثبت رسیدگی. اگر رسیدگی‌ای ایجاد نشده باشد `data` برابر `[]` است. برای شناسایی انتخاب‌های در انتظار، فهرست `sources` را با `incident_source_selection_id` رسیدگی‌ها تطبیق دهید. پس از حذف انتخاب، شناسه آن در رسیدگی `null` می‌شود، اما اطلاعات منشأ و رویدادها باقی می‌مانند. `user` و `user_id` در صورت حذف کاربر ممکن است `null` باشند. `model_type` در پاسخ رسیدگی و رویدادها morph class ذخیره‌شده است؛ مقدار واقعی آن به morph map برنامه بستگی دارد. نمونه بالا نام کلاس پیش‌فرض است؛ برای مقادیر ورودی انتقال از نام‌های جدول زیر استفاده کنید.
+این مسیر صفحه‌بندی ندارد. انتخابی که هنوز رکورد رسیدگی ندارد با `status: "pending"`، `id: null` و `can_transfer: true` نمایش داده می‌شود. فراخوانی این مسیر رکورد رسیدگی ایجاد نمی‌کند. اگر هم انتخاب فعال و هم سابقه رسیدگی خالی باشند، پاسخ `data: []` است.
+
+`title` عنوان فعلی منشأ است و برای منشأ ناموجود `null` برمی‌گردد. عنوان مرکز گروه کاری soft-deleted در صورت وجود رکورد نمایش داده می‌شود. پس از حذف انتخاب، `incident_source_selection_id` در سابقه آن `null` می‌شود و اطلاعات منشأ و رویدادهایش باقی می‌مانند. `user` و `user_id` در صورت حذف کاربر ممکن است `null` باشند. `model_type` در پاسخ رسیدگی و رویدادها morph class ذخیره‌شده است و به morph map برنامه بستگی دارد.
+
+### فعال‌سازی دکمه انتقال
+
+دکمه انتقال را برای کاربری فعال کنید که مجوز `incident-sources.selections.transfer` دارد و مقدار `can_transfer` برای همان منشأ دقیقاً `true` است.
+
+| وضعیت همان منشأ | `can_transfer` | دکمه انتقال برای کاربر دارای مجوز |
+|---|---|---|
+| انتخاب فعال است و هنوز رکورد رسیدگی ندارد | `true` | فعال |
+| انتخاب فعال است و توضیح اقدام ندارد | `true` | فعال |
+| برای انتخاب توضیح اقدام ثبت شده است | `false` | غیرفعال |
+| انتخاب از فهرست فعال خارج شده و در تاریخچه است | `false` | غیرفعال |
+
+در نشانی درخواست انتقال، `{incidentSource}` را از `incident_source_id` و `{selection}` را از `incident_source_selection_id` بگیرید. فیلد `id` شناسه رکورد رسیدگی است و در ردیف‌های بدون رکورد، `null` است.
+
+پس از موفقیت درخواست ثبت اقدام، پاسخ همان منشأ `data.can_transfer: false` دارد. مقدار دکمه را فوراً از همین پاسخ به‌روز کنید. این محدودیت برای هر منشأ مستقل است و سایر منشأهای فعال همان ایراد، اگر توضیح اقدام نداشته باشند، قابل انتقال‌اند.
+
+پس از انتقال موفق، فهرست `handlings` را دوباره بگیرید تا منشأ قبلی در تاریخچه و مقصد تازه با وضعیت `pending` نمایش داده شود.
 
 ### ثبت مشاهده
 
@@ -217,9 +281,10 @@ Accept: application/json
 {
   "data": {
     "id": 10, "incident_source_id": 42, "incident_source_selection_id": 91,
-    "model_type": "App\\\\Models\\\\Location", "model_id": 1,
+    "model_type": "App\\Models\\Location", "model_id": 1,
     "source_created_at": "2026-11-28T07:00:00.000000Z", "selection_created_at": "2026-11-28T07:30:00.000000Z",
     "status": "viewed", "created_at": "2026-11-28T08:00:00.000000Z", "updated_at": "2026-11-28T08:00:00.000000Z",
+    "can_transfer": true,
     "action": null,
     "events": [
       {"id": 100, "incident_source_handling_id": 10, "type": "viewed", "user_id": 4, "data": null, "created_at": "2026-11-28T08:00:00.000000Z", "updated_at": "2026-11-28T08:00:00.000000Z", "user": {"id": 4, "name": "نام کاربر"}}
@@ -253,6 +318,7 @@ Accept: application/json
     "source_created_at": "2026-11-28T07:00:00.000000Z",
     "selection_created_at": "2026-11-28T07:30:00.000000Z",
     "status": "in_progress",
+    "can_transfer": true,
     "created_at": "2026-11-28T08:00:00.000000Z",
     "updated_at": "2026-11-28T08:01:00.000000Z",
     "action": null,
@@ -298,6 +364,7 @@ Content-Type: application/json
     "model_type": "App\\Models\\Location", "model_id": 1,
     "source_created_at": "2026-11-28T07:00:00.000000Z", "selection_created_at": "2026-11-28T07:30:00.000000Z",
     "status": "action_taken", "created_at": "2026-11-28T08:00:00.000000Z", "updated_at": "2026-11-28T08:05:00.000000Z",
+    "can_transfer": false,
     "action": {"id": 3, "incident_source_handling_id": 10, "description": "قطعه بررسی و ایراد رفع شد.", "user_id": 4, "created_at": "2026-11-28T08:05:00.000000Z", "updated_at": "2026-11-28T08:05:00.000000Z", "user": {"id": 4, "name": "نام کاربر"}},
     "events": [
       {"id": 101, "incident_source_handling_id": 10, "type": "started", "user_id": 4, "data": null, "created_at": "2026-11-28T08:00:00.000000Z", "updated_at": "2026-11-28T08:00:00.000000Z", "user": {"id": 4, "name": "نام کاربر"}},
@@ -335,7 +402,7 @@ Content-Type: application/json
 مقصد نباید از قبل جزو انتخاب‌های همان `IncidentSource` باشد. منشأ قبلی از فهرست انتخاب‌های فعال حذف می‌شود و انتخاب جدید، رسیدگی مستقل و در انتظار دارد.
 
 ```http
-POST /api/incident-sources/42/selections/91/transfer
+POST /api/incident-sources/42/selections/92/transfer
 Authorization: Bearer {token}
 Accept: application/json
 Content-Type: application/json
@@ -348,15 +415,16 @@ Content-Type: application/json
 ```json
 {
   "data": {
-    "id": 10, "incident_source_id": 42, "incident_source_selection_id": null,
-    "model_type": "App\\Models\\Location", "model_id": 1,
+    "id": 11, "incident_source_id": 42, "incident_source_selection_id": null,
+    "model_type": "App\\Models\\Location", "model_id": 2,
     "source_created_at": "2026-11-28T07:00:00.000000Z", "selection_created_at": "2026-11-28T07:30:00.000000Z",
     "status": "transferred", "created_at": "2026-11-28T08:00:00.000000Z", "updated_at": "2026-11-28T08:00:00.000000Z",
+    "can_transfer": false,
     "action": null,
     "events": [
       {
-        "id": 103, "incident_source_handling_id": 10, "type": "transferred", "user_id": 4,
-        "data": {"from_type": "App\\Models\\Location", "from_id": 1, "to_type": "App\\Models\\WorkGroupCenter", "to_id": 1, "to_selection_id": 92, "reason": "ارجاع به مرکز مسئول"},
+        "id": 103, "incident_source_handling_id": 11, "type": "transferred", "user_id": 4,
+        "data": {"from_type": "App\\Models\\Location", "from_id": 2, "to_type": "App\\Models\\WorkGroupCenter", "to_id": 1, "to_selection_id": 93, "reason": "ارجاع به مرکز مسئول"},
         "created_at": "2026-11-28T08:00:00.000000Z", "updated_at": "2026-11-28T08:00:00.000000Z", "user": {"id": 4, "name": "نام کاربر"}
       }
     ]
@@ -364,7 +432,18 @@ Content-Type: application/json
 }
 ```
 
-`to_selection_id` شناسه انتخاب جدید برای عملیات بعدی است. تاریخچه منشأ قبلی از `/handlings` قابل دریافت است. اگر رسیدگی قبلی رویداد یا اقدام داشته باشد، آن‌ها نیز در پاسخ انتقال و تاریخچه باقی می‌مانند.
+`to_selection_id` شناسه انتخاب جدید برای عملیات بعدی است. تاریخچه و رویدادهای منشأ قبلی از `/handlings` قابل دریافت‌اند.
+
+سرور هنگام انتقال، توضیح ذخیره‌شده در `incident_source_actions.description` را برای همان انتخاب بررسی می‌کند. اگر توضیح ثبت شده باشد، حتی وقتی فرانت هنوز مقدار قدیمی `can_transfer: true` را دارد، سرور درخواست را با `422 Unprocessable Entity` رد می‌کند. انتخاب مبدأ حفظ می‌شود و مقصد یا رویداد انتقال ثبت نمی‌شود. فرانت می‌تواند پیام `errors.status[0]` را نمایش دهد و وضعیت را از `handlings` دوباره بخواند.
+
+```json
+{
+  "message": "برای این منشأ ایراد توضیح اقدام ثبت شده است و امکان انتقال وجود ندارد.",
+  "errors": {
+    "status": ["برای این منشأ ایراد توضیح اقدام ثبت شده است و امکان انتقال وجود ندارد."]
+  }
+}
+```
 
 ### خطاهای عملیات رسیدگی
 
