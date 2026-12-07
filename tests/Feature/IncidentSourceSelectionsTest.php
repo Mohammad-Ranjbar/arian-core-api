@@ -68,6 +68,7 @@ class IncidentSourceSelectionsTest extends TestCase
             'created_at' => now(), 'updated_at' => now(),
         ]);
         $this->migration()->up();
+        (require database_path('migrations/2026_12_07_000000_add_cause_flags_to_incident_sources_table.php'))->up();
         DB::table('users')->insert([['id' => 1, 'name' => 'اول'], ['id' => 2, 'name' => 'دوم']]);
         $this->actingAs(User::findOrFail(1));
         (require database_path('migrations/2023_10_29_103259_create_permission_tables.php'))->up();
@@ -109,6 +110,29 @@ class IncidentSourceSelectionsTest extends TestCase
             $this->getJson('/api/incident-sources/1')->assertOk()->assertJsonCount(2, 'data.sources');
             $this->getJson('/api/incident-sources')->assertOk()->assertJsonCount(2, 'data.0.sources');
         }
+    }
+
+    public function test_incident_source_cause_flags_are_optional_persisted_booleans(): void
+    {
+        $flags = ['man' => true, 'method' => true, 'material' => true, 'machine' => true];
+        $this->getJson('/api/incident-sources/1')->assertOk()->assertJson([
+            'data' => array_fill_keys(array_keys($flags), false),
+        ], strict: true);
+
+        $this->putJson('/api/incident-sources/1', ['sources' => []] + $flags)
+            ->assertOk()->assertJson(['data' => $flags], strict: true);
+
+        $this->putJson('/api/incident-sources/1', ['sources' => [], 'method' => false])
+            ->assertOk()->assertJsonPath('data.method', false);
+        $flags['method'] = false;
+        $this->getJson('/api/incident-sources')->assertOk()
+            ->assertJson(['data' => [$flags]], strict: true);
+
+        $this->putJson('/api/incident-sources/1', [
+            'sources' => [], 'man' => false, 'machine' => 'invalid',
+        ])->assertUnprocessable()->assertJsonValidationErrors('machine');
+        $this->getJson('/api/incident-sources/1')->assertOk()
+            ->assertJson(['data' => $flags], strict: true);
     }
 
     public function test_mixed_model_types_are_rejected_without_changing_existing_selections(): void
@@ -591,7 +615,7 @@ class IncidentSourceSelectionsTest extends TestCase
         ]])->assertOk()->assertJsonPath('data.sources.0.production_line', null);
     }
 
-    public function test_handling_is_independent_and_transfer_preserves_history(): void
+    public function test_action_description_blocks_transfer_only_for_its_selection(): void
     {
         (require database_path('migrations/2026_11_28_000000_create_incident_source_handling_tables.php'))->up();
         foreach (['index', 'viewed', 'start', 'action', 'transfer'] as $name) {
@@ -609,24 +633,49 @@ class IncidentSourceSelectionsTest extends TestCase
         $this->postJson($base.'/viewed')->assertOk()->assertJsonPath('data.status', 'viewed');
         $this->postJson($base.'/viewed')->assertOk()->assertJsonCount(1, 'data.events');
         $this->postJson($base.'/start')->assertOk()->assertJsonPath('data.status', 'in_progress');
-        $this->postJson($base.'/action', ['description' => 'اقدام انجام شد'])->assertOk()->assertJsonPath('data.status', 'action_taken');
+        $this->postJson($base.'/action', ['description' => 'اقدام انجام شد'])->assertOk()
+            ->assertJsonPath('data.status', 'action_taken')->assertJsonPath('data.can_transfer', false);
         $this->postJson($base.'/action', ['description' => 'تکرار'])->assertUnprocessable();
-        $this->postJson('/api/incident-sources/1/selections/'.$second.'/start')->assertOk()->assertJsonPath('data.status', 'in_progress');
-        $this->postJson($base.'/transfer', ['model_type' => 'work_group_centers', 'model_id' => 1, 'reason' => 'ارجاع'])
-            ->assertOk()->assertJsonPath('data.status', 'transferred')->assertJsonPath('data.events.3.data.reason', 'ارجاع');
-        $this->assertDatabaseMissing('incident_source_selections', ['id' => $first]);
+        $transfer = ['model_type' => 'work_group_centers', 'model_id' => 1, 'reason' => 'ارجاع'];
+        $this->postJson($base.'/transfer', $transfer)->assertUnprocessable()
+            ->assertJsonValidationErrors('status');
+        $this->assertDatabaseHas('incident_source_selections', ['id' => $first]);
+        $this->assertDatabaseCount('incident_source_selections', 2);
+        $this->assertDatabaseMissing('incident_source_handling_events', ['type' => 'transferred']);
+
         $this->getJson('/api/incident-sources/1/handlings')->assertOk()->assertJsonCount(2, 'data')
-            ->assertJsonPath('data.0.incident_source_selection_id', null)
+            ->assertJsonPath('data.0.can_transfer', false)
+            ->assertJsonPath('data.1.incident_source_selection_id', $second)
+            ->assertJsonPath('data.1.title', 'دوم')
+            ->assertJsonPath('data.1.id', null)
+            ->assertJsonPath('data.1.status', 'pending')
+            ->assertJsonPath('data.1.action', null)
+            ->assertJsonPath('data.1.events', [])
+            ->assertJsonPath('data.1.can_transfer', true);
+        $this->assertDatabaseCount('incident_source_handlings', 1);
+        $this->assertDatabaseMissing('incident_source_handlings', ['incident_source_selection_id' => $second]);
+
+        $this->postJson('/api/incident-sources/1/selections/'.$second.'/transfer', $transfer)
+            ->assertOk()->assertJsonPath('data.status', 'transferred')->assertJsonPath('data.events.0.data.reason', 'ارجاع')
+            ->assertJsonPath('data.can_transfer', false);
+        $this->assertDatabaseMissing('incident_source_selections', ['id' => $second]);
+        $this->getJson('/api/incident-sources/1/handlings')->assertOk()->assertJsonCount(3, 'data')
+            ->assertJsonPath('data.0.incident_source_selection_id', $first)
+            ->assertJsonPath('data.0.status', 'action_taken')
             ->assertJsonPath('data.0.action.description', 'اقدام انجام شد')
-            ->assertJsonPath('data.1.status', 'in_progress');
+            ->assertJsonPath('data.1.incident_source_selection_id', null)
+            ->assertJsonPath('data.1.status', 'transferred')
+            ->assertJsonPath('data.1.can_transfer', false)
+            ->assertJsonPath('data.2.model_type', WorkGroupCenter::class)
+            ->assertJsonPath('data.2.can_transfer', true);
         $this->assertDatabaseHas('incident_source_selections', ['incident_source_id' => 1, 'model_type' => WorkGroupCenter::class, 'model_id' => 1]);
         $this->putJson('/api/incident-sources/1', ['sources' => [
-            ['model_type' => 'locations', 'model_id' => 2],
+            ['model_type' => 'locations', 'model_id' => 1],
             ['model_type' => 'work_group_centers', 'model_id' => 1],
         ]])->assertOk()->assertJsonCount(2, 'data.sources');
         $this->putJson('/api/incident-sources/1', ['sources' => []])->assertOk();
         $this->getJson('/api/incident-sources/1/handlings')->assertOk()->assertJsonCount(2, 'data')
-            ->assertJsonPath('data.1.incident_source_selection_id', null);
+            ->assertJsonPath('data.0.incident_source_selection_id', null);
     }
 
     public function test_vins_are_distinct_and_match_incident_and_element_only(): void
@@ -680,7 +729,7 @@ class IncidentSourceSelectionsTest extends TestCase
             $small = count(DB::getQueryLog());
             $seed(10);
             DB::flushQueryLog();
-            $this->getJson('/api/incident-sources/1/handlings')->assertOk()->assertJsonCount(12, 'data');
+            $this->getJson('/api/incident-sources/1/handlings')->assertOk()->assertJsonCount(13, 'data');
             $this->assertSame($small, count(DB::getQueryLog()));
         } finally {
             DB::disableQueryLog();

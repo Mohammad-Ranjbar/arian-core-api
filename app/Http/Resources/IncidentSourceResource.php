@@ -41,6 +41,10 @@ class IncidentSourceResource extends JsonResource
             'car_model_id' => $this->resource->car_model_id,
             'element_id' => $this->resource->element_id,
             'incident_id' => $this->resource->incident_id,
+            'man' => $this->resource->man,
+            'method' => $this->resource->method,
+            'material' => $this->resource->material,
+            'machine' => $this->resource->machine,
             'carModel' => [
                 'id' => $carModel?->id,
                 'title' => $carModel?->title,

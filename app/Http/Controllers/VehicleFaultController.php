@@ -153,7 +153,11 @@ class VehicleFaultController extends Controller
                 $source->selections()->whereNotIn('id', $keep)->delete();
                 // Keep the legacy single-selection columns aligned for existing consumers.
                 $first = $source->selections()->first();
-                $source->update(['model_type' => $first?->model_type, 'model_id' => $first?->model_id]);
+                $source->update([
+                    'model_type' => $first?->model_type,
+                    'model_id' => $first?->model_id,
+                    ...$request->safe()->only(['man', 'method', 'material', 'machine']),
+                ]);
 
                 return $source->load(IncidentSource::resourceRelations());
             });
