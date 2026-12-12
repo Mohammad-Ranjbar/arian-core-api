@@ -86,7 +86,6 @@ use App\Http\Controllers\RoleController;
 use App\Http\Controllers\SaleCompanyController;
 use App\Http\Controllers\SaleInvoicesController;
 use App\Http\Controllers\SaleLocationController;
-use App\Http\Controllers\SalesBridgeController;
 use App\Http\Controllers\SalonController;
 use App\Http\Controllers\SamtController;
 use App\Http\Controllers\ScrewController;
@@ -500,7 +499,7 @@ Route::middleware(['auth:sanctum', CheckActiveUserMiddleware::class])->group(fun
     Route::get('/vehicle/{vehicle}/general-product-items',
         [GeneralProductItemController::class, 'vehicleItems'])->name('general-product-items.vehicle');
 
-    Route::apiResource('pallet-transactions', PalletTransactionController::class)->except('destroy');
+    Route::apiResource('pallet-transactions', PalletTransactionController::class)->except(['destroy','show']);
 
     Route::apiResource('cabin-numbers', CabinNumberController::class)->only(['index', 'show']);
 
@@ -528,6 +527,9 @@ Route::middleware(['auth:sanctum', CheckActiveUserMiddleware::class])->group(fun
     Route::post('/get-temp-vin-engine', CheckTempVinEngineController::class);
 
     Route::get('/vehicle/{vin}/get-check-list/{type}', GetVehicleCheckListController::class);
+
+    Route::get('/baskets/sent', [BasketController::class, 'sent'])
+        ->middleware('can:baskets.sent')->name('baskets.sent');
 
     Route::apiResources([
         'roles' => RoleController::class,
