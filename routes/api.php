@@ -528,8 +528,8 @@ Route::middleware(['auth:sanctum', CheckActiveUserMiddleware::class])->group(fun
 
     Route::get('/vehicle/{vin}/get-check-list/{type}', GetVehicleCheckListController::class);
 
-    Route::get('/baskets/sent', [BasketController::class, 'sent'])
-        ->middleware('can:baskets.sent')->name('baskets.sent');
+    Route::get('/baskets/submitted', [BasketController::class, 'submitted'])
+        ->middleware('can:baskets.submitted')->name('baskets.submitted');
 
     Route::apiResources([
         'roles' => RoleController::class,

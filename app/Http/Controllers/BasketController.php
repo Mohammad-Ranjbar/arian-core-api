@@ -35,7 +35,7 @@ class BasketController extends CrudController
         $this->setResource(BasketResource::class);
     }
 
-    public function sent(IndexSubmittedBasketRequest $request): AnonymousResourceCollection
+    public function submitted(IndexSubmittedBasketRequest $request): AnonymousResourceCollection
     {
         $filters = $request->validated();
 
