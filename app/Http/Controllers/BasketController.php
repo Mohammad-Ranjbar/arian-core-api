@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Events\ErpJobEvent;
+use App\Http\Requests\IndexSubmittedBasketRequest;
 use App\Http\Requests\UpdateBasketBatchRequest;
 use App\Http\Resources\BasketResource;
 use App\Models\Basket;
@@ -13,6 +14,7 @@ use App\Services\Erp\RestApi\ItemReclassJournalsService;
 use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +33,26 @@ class BasketController extends CrudController
     {
         $this->applyAuthorizeResource();
         $this->setResource(BasketResource::class);
+    }
+
+    public function sent(IndexSubmittedBasketRequest $request): AnonymousResourceCollection
+    {
+        $filters = $request->validated();
+
+        $query = Basket::query()
+            ->withoutGlobalScope('new')
+            ->where('status', 'submitted')
+            ->with('user.stations');
+
+        foreach (['code', 'user_id'] as $filter) {
+            if (isset($filters[$filter])) {
+                $query->where($filter, $filters[$filter]);
+            }
+        }
+
+        return BasketResource::collection(
+            $query->latest('id')->paginate($filters['per_page'] ?? 15)->appends($filters)
+        );
     }
 
 
