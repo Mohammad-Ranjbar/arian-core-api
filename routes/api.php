@@ -112,6 +112,7 @@ use App\Http\Controllers\TorqueMeterController;
 use App\Http\Controllers\TorqueTestGroupController;
 use App\Http\Controllers\TrackingHistoryController;
 use App\Http\Controllers\TransitCompanyController;
+use App\Http\Controllers\TwoBinController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VehicleAllocationController;
 use App\Http\Controllers\VehicleController;
@@ -527,6 +528,13 @@ Route::middleware(['auth:sanctum', CheckActiveUserMiddleware::class])->group(fun
     Route::post('/get-temp-vin-engine', CheckTempVinEngineController::class);
 
     Route::get('/vehicle/{vin}/get-check-list/{type}', GetVehicleCheckListController::class);
+
+    Route::post('two-bins/scan', [TwoBinController::class, 'scan'])
+        ->middleware('can:two-bins.scan')->name('two-bins.scan');
+    Route::get('two-bins/scanned', [TwoBinController::class, 'scanned'])
+        ->middleware('can:two-bins.scanned')->name('two-bins.scanned');
+    Route::get('two-bins/sent', [TwoBinController::class, 'sent'])
+        ->middleware('can:two-bins.sent')->name('two-bins.sent');
 
     Route::get('/baskets/submitted', [BasketController::class, 'submitted'])
         ->middleware('can:baskets.submitted')->name('baskets.submitted');
