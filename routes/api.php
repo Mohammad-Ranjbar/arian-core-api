@@ -113,6 +113,7 @@ use App\Http\Controllers\TorqueTestGroupController;
 use App\Http\Controllers\TrackingHistoryController;
 use App\Http\Controllers\TransitCompanyController;
 use App\Http\Controllers\TwoBinController;
+use App\Http\Controllers\UnitOfMeasureController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VehicleAllocationController;
 use App\Http\Controllers\VehicleController;
@@ -168,6 +169,7 @@ Route::middleware(['auth:sanctum', CheckActiveUserMiddleware::class])->group(fun
     Route::get('/bom-alternatives/{productionOrderNumber}', [AlternativeManagementController::class, 'getBomItems'])->name('get-bom-alternatives');
     Route::get('/enter-lines', [AlternativeManagementController::class, 'enterLines'])->name('enter-lines');
     Route::get('/shifts', ShiftErpController::class);
+    Route::get('/units-of-measure/{itemNo}', UnitOfMeasureController::class)->name('units-of-measure');
     Route::get('get-batch-names', BatchNameController::class);
     Route::get('/get-template-engine', [PDIController::class, 'getTemplateEngine'])->name('get-template-engine');
     Route::post('/import-engines', [PDIController::class, 'importEngine'])->name('import-engines');
