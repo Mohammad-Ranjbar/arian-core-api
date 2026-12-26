@@ -6,9 +6,11 @@ use App\Events\TrackingEvent;
 use App\Exceptions\RestErpQueueException;
 use App\Http\Resources\TrackingResource;
 use App\Jobs\SendToRestErpJob;
+use App\Models\BillOfLading;
 use App\Models\RestErpJob;
 use App\Models\Tracking;
 use App\Models\VehicleAllocation;
+use App\Services\CreateAutoGatePermitService;
 use App\Services\Erp\RestApi\Servers\Server;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
@@ -80,7 +82,8 @@ readonly class RestErpJobService
             return $this->storedResult($job->refresh());
         }
 
-        if ($result['success'] ?? false) {
+        if (($result['success'] ?? false)
+            || ($model instanceof BillOfLading && in_array($endpoint, ['GroupExits', 'GroupReturns'], true) && $job->status !== 'rejected')) {
             $result['rest_erp_job_id'] = $job->getKey();
             $result['request_id'] = $job->uuid;
         }
@@ -320,7 +323,16 @@ readonly class RestErpJobService
     private function publishAfterCommit(RestErpJob $job): void
     {
         DB::afterCommit(function () use ($job) {
-            $this->publish($job->getKey());
+            try {
+                $this->publish($job->getKey());
+            } catch (RestErpQueueException $exception) {
+                // A failed print is recorded separately and must not interrupt its siblings.
+                if (! $job->wasRecentlyCreated || $job->endpoint !== 'ExitPrints' || ! $job->depends_on_id || ! RestErpJob::query()
+                    ->whereKey($job->depends_on_id)->where('endpoint', 'GroupExits')
+                    ->where('model_type', (new BillOfLading)->getMorphClass())->where('status', 'success')->exists()) {
+                    throw $exception;
+                }
+            }
         });
     }
 
@@ -450,6 +462,9 @@ readonly class RestErpJobService
                 'execute_time' => round(microtime(true) - $start, 4),
                 'completed_at' => now(), 'failed_at' => $result['success'] ? null : now(),
             ]);
+            if ($status === 'success' && in_array($job->endpoint, ['GroupExits', 'GroupReturns'], true)) {
+                resolve(CreateAutoGatePermitService::class)->completeGroupRequest($job);
+            }
             $this->recordVehicleAllocation($job, $result);
             if ($providerStatus !== null) {
                 $this->audit($job);
@@ -466,7 +481,7 @@ readonly class RestErpJobService
                 ...$exceptionContext,
             ]);
         } else {
-            RestErpJob::query()->where('depends_on_id', $job->id)->where('status', 'pending')
+            DB::afterCommit(fn () => RestErpJob::query()->where('depends_on_id', $job->id)->where('status', 'pending')
                 ->where('execution_mode', 'queue')->whereNull('dispatched_at')
                 ->chunkById(100, function ($jobs) {
                     foreach ($jobs as $dependent) {
@@ -477,7 +492,7 @@ readonly class RestErpJobService
                             Log::warning('ارسال درخواست وابسته بیزینس سنترال به صف ناموفق بود.', ['rest_erp_job_id' => $dependent->id]);
                         }
                     }
-                });
+                }));
         }
 
         return $result;

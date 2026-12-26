@@ -121,7 +121,7 @@ return [
         ],
         'GroupReturns' => [
             'service' => GroupReturnsService::class,
-            'mode' => 'parallel',
+            'mode' => 'sync',
             'rules' => [
                 'VINArray' => ['required', 'string'],
                 'Destination' => ['required', 'string'],
@@ -131,7 +131,7 @@ return [
         ],
         'GroupExits' => [
             'service' => GroupExitsService::class,
-            'mode' => 'parallel',
+            'mode' => 'sync',
             'rules' => [
                 'VINArray' => ['required', 'string'],
                 'TypeOfExit' => ['required', 'string'],

@@ -38,7 +38,9 @@ class RestErpJobLinksService
             $query->whereIn('id', $ids)->orWhereIn('depends_on_id', $ids);
         })->latest('id')->get();
 
-        $permitIds = $jobs->where('model_type', (new GatePermit)->getMorphClass())->pluck('model_id')->unique()->all();
+        $returnPermitIds = $jobs->where('endpoint', 'GroupReturns')->pluck('request_context.return_permit_ids')->filter()->flatten();
+        $permitIds = $jobs->where('model_type', (new GatePermit)->getMorphClass())->pluck('model_id')
+            ->merge($returnPermitIds)->unique()->all();
         $approvals = RestErpJob::query()->where('model_type', (new GatePermit)->getMorphClass())
             ->whereIn('model_id', $permitIds)->whereIn('endpoint', ['ApproveExitZones', 'ApproveReturnZones'])->get();
 

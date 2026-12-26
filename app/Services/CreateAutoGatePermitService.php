@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\BillOfLading;
 use App\Models\GatePermit;
 use App\Models\Location;
+use App\Models\RestErpJob;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\Erp\RestApi\ExitPrintsService;
@@ -55,32 +56,19 @@ class CreateAutoGatePermitService
         }
 
         DB::transaction(function () use ($billOfLading, $items, $itemType, $batch, $type, $actorId, $returnResults) {
-            $permits = [];
+            if ($batch) {
+                $this->sendGroupRequest($billOfLading, $items, $type, (string) $itemType, $actorId);
+
+                return;
+            }
+
             foreach ($items as $vin) {
                 if (GatePermit::query()->where('model_type', Vehicle::class)->where('model_id', $vin)->exists()) {
                     continue;
                 }
 
-                $permit = GatePermit::query()->create([
-                    'model_type' => Vehicle::class,
-                    'model_id' => $vin,
-                    'location_id' => $billOfLading->getAttribute('location_destination_id'),
-                    'owner_id' => $actorId,
-                    'owner_type' => User::class,
-                    'type' => $type,
-                    'exit_type' => 2,
-                    'item_type' => $itemType,
-                    'source_id' => $billOfLading->getAttribute('location_source_id'),
-                ]);
-                $permits[] = $permit;
-
-                if (! $batch) {
-                    $this->queueSingle($billOfLading, $permit, $itemType, $actorId, $returnResults[$vin] ?? null);
-                }
-            }
-
-            if ($batch && $permits !== []) {
-                $this->queueBatch($billOfLading, $permits, $itemType, $actorId);
+                $permit = $this->createPermit($billOfLading, $vin, $type, $itemType, $actorId);
+                $this->queueSingle($billOfLading, $permit, $itemType, $actorId, $returnResults[$vin] ?? null);
             }
         });
     }
@@ -116,27 +104,90 @@ class CreateAutoGatePermitService
         $this->recordRequest($billOfLading, $permit->type, $jobId, $actorId);
     }
 
-    /** @param GatePermit[] $permits */
-    private function queueBatch(BillOfLading $billOfLading, array $permits, $itemType, int $actorId): void
+    private function sendGroupRequest(BillOfLading $bill, array $items, string $type, string $itemType, int $actorId): void
     {
-        $permit = $permits[0];
-        $vins = implode(',', array_map(fn (GatePermit $gate) => $gate->model_id, $permits));
-        $destination = (string) $permit->getAttribute('location')->code;
-        $result = $permit->type === 'exit'
-            ? $this->groupExits->send($vins, 2, $destination, count($permits), (string) $itemType, model: $permit, userId: $actorId)->parallel()
-            : $this->groupReturns->send($vins, $destination, count($permits), (string) $itemType, model: $permit, userId: $actorId)->parallel();
-
-        $jobId = $this->jobId($result);
-        $this->recordRequest($billOfLading, $permit->type, $jobId, $actorId);
-
-        if ($permit->type === 'exit') {
-            foreach ($permits as $gate) {
-                $this->jobId($this->exitPrints->send(
-                    $gate->model_id, (string) $itemType, model: $gate,
-                    userId: $actorId, dependsOnId: $jobId
-                )->parallel());
+        $vins = $this->withoutPermits($items);
+        if ($vins === []) {
+            return;
+        }
+        foreach ($vins as $vin) {
+            if (str_contains($vin, ',')) {
+                throw new Exception('شماره شاسی برای درخواست گروهی نباید شامل ویرگول باشد.');
             }
         }
+
+        $destination = (string) $bill->locationDestination->code;
+        $vinArray = implode(',', $vins);
+        $result = $type === 'exit'
+            ? $this->groupExits->send($vinArray, 2, $destination, count($vins), $itemType, model: $bill, userId: $actorId)->sync()
+            : $this->groupReturns->send($vinArray, $destination, count($vins), $itemType, model: $bill, userId: $actorId)->sync();
+
+        // Keep the bill linked to failed attempts for reporting and explicit retry.
+        if (! isset($result['rest_erp_job_id'])) {
+            throw new Exception($result['error']['message'] ?? 'شناسه درخواست گروهی دریافت نشد.');
+        }
+        $this->recordRequest($bill, $type, $result['rest_erp_job_id'], $actorId);
+    }
+
+    /** Called inside the transaction that records the successful ERP response. */
+    public function completeGroupRequest(RestErpJob $job): void
+    {
+        if ($job->status !== 'success' || $job->model_type !== (new BillOfLading)->getMorphClass()) {
+            return;
+        }
+
+        $type = match ($job->endpoint) {
+            'GroupExits' => 'exit',
+            'GroupReturns' => 'enter',
+        };
+        $bill = BillOfLading::query()->findOrFail($job->model_id);
+        $vins = explode(',', $job->parameters['VINArray']);
+        $itemType = $job->parameters[$type === 'enter' ? 'ItemTypeP' : 'ItemType'];
+
+        // Another batch may have issued a permit while awaiting the ERP response.
+        Vehicle::query()->whereIn('vin', $vins)->orderBy('vin')->lockForUpdate()->pluck('vin');
+        $returnPermitIds = [];
+        foreach ($this->withoutPermits($vins, lock: true) as $vin) {
+            $permit = $this->createPermit($bill, $vin, $type, $itemType, $job->user_id);
+            if ($type === 'enter') {
+                $returnPermitIds[] = $permit->getKey();
+
+                continue;
+            }
+
+            $this->jobId($this->exitPrints->send(
+                $vin, $itemType, model: $permit, userId: $job->user_id, dependsOnId: $job->id
+            )->parallel());
+        }
+
+        // Returns have no print jobs linking their permits to the bill for later approvals.
+        if ($returnPermitIds !== []) {
+            $job->update(['request_context' => [...$job->request_context, 'return_permit_ids' => $returnPermitIds]]);
+        }
+    }
+
+    private function withoutPermits(array $vins, bool $lock = false): array
+    {
+        $existing = GatePermit::query()->where('model_type', Vehicle::class)
+            ->whereIn('model_id', $vins)->when($lock, fn ($query) => $query->lockForUpdate())
+            ->pluck('model_id')->all();
+
+        return array_diff($vins, $existing);
+    }
+
+    private function createPermit(BillOfLading $billOfLading, string $vin, string $type, $itemType, int $actorId): GatePermit
+    {
+        return GatePermit::query()->create([
+            'model_type' => Vehicle::class,
+            'model_id' => $vin,
+            'location_id' => $billOfLading->getAttribute('location_destination_id'),
+            'owner_id' => $actorId,
+            'owner_type' => User::class,
+            'type' => $type,
+            'exit_type' => 2,
+            'item_type' => $itemType,
+            'source_id' => $billOfLading->getAttribute('location_source_id'),
+        ]);
     }
 
     private function jobId(array $result): int
