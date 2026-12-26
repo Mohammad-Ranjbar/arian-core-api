@@ -3,17 +3,23 @@
 namespace Tests\Feature;
 
 use App\Events\JobProcessEvent;
+use App\Exceptions\GroupPermitErpException;
 use App\Exports\ResultExport;
+use App\Http\Controllers\BillOfLadingController;
+use App\Http\Controllers\JobController;
 use App\Http\Controllers\VehicleController;
+use App\Http\Requests\ImportBillOfLadingRequest;
 use App\Imports\BillOfLadingImport;
 use App\Models\BillOfLading;
 use App\Models\Container;
+use App\Models\File;
 use App\Models\Job;
 use App\Models\Vehicle;
 use App\Services\CreateAutoGatePermitService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
@@ -394,6 +400,51 @@ class BillOfLadingImportTest extends TestCase
         $this->assertDatabaseCount('bill_of_ladings', 0);
         $this->assertDatabaseCount('bill_of_lading_item', 0);
         $this->assertNull(Job::query()->findOrFail($import->data['id'])->getAttribute('result'));
+        $this->assertSame(0, DB::transactionLevel());
+    }
+
+    public function test_group_erp_error_rolls_back_import_and_reaches_job_tracking(): void
+    {
+        Schema::table('custom_jobs', function (Blueprint $table) {
+            $table->string('type');
+            $table->string('status')->default('pending');
+        });
+        Schema::create('files', function (Blueprint $table) {
+            $table->uuid('uuid')->primary();
+            $table->integer('user_id');
+            $table->string('path');
+            $table->timestamps();
+        });
+        $file = File::query()->create(['user_id' => 42, 'path' => 'input.xlsx']);
+        config()->set('queue.default', 'sync');
+        Auth::shouldReceive('id')->andReturn(42);
+        $request = Mockery::mock(ImportBillOfLadingRequest::class);
+        $request->shouldReceive('validated')->once()->andReturn([
+            'type' => 'vehicles', 'item_type' => '2', 'file' => $file->getKey(),
+            'location_source_id' => 10, 'location_destination_id' => 20,
+        ]);
+        DB::table('vehicles')->insert(['VIN' => 'VIN-1']);
+        Excel::shouldReceive('import')->once()->andReturnUsing(function (BillOfLadingImport $import) {
+            $import->collection(collect([$this->row($import)]));
+        });
+        Excel::shouldReceive('store')->never();
+        $error = ['code' => 'Application_DialogException', 'message' => 'Group refused.'];
+        $this->mock(CreateAutoGatePermitService::class)->shouldReceive('create')->once()
+            ->andThrow(new GroupPermitErpException('GroupReturns', 'F-1', $error, 422));
+
+        $upload = resolve(BillOfLadingController::class)->importBillOfLading($request);
+        $this->assertSame(422, $upload->getStatusCode());
+        $this->assertSame($error, $upload->getData(true)['error']);
+
+        $response = resolve(JobController::class)(Job::query()->sole())->getData(true);
+        $this->assertSame('failed', $response['status']);
+        $this->assertSame($error, $response['result']['error']);
+        $this->assertSame('GroupReturns', $response['result']['endpoint']);
+        $this->assertSame('F-1', $response['result']['bill_of_lading_code']);
+        $this->assertSame(422, $response['result']['http_status']);
+        $this->assertSame('Group refused.', $response['result']['message']);
+        $this->assertDatabaseCount('bill_of_ladings', 0);
+        $this->assertDatabaseCount('bill_of_lading_item', 0);
         $this->assertSame(0, DB::transactionLevel());
     }
 

@@ -21,6 +21,14 @@ class IncidentSource extends Model
      */
     protected $fillable = [
         'element_id', 'incident_id', 'vin', 'car_model_id', 'model_type', 'model_id',
+        'man', 'method', 'material', 'machine',
+    ];
+
+    protected $casts = [
+        'man' => 'boolean',
+        'method' => 'boolean',
+        'material' => 'boolean',
+        'machine' => 'boolean',
     ];
 
     public static function resourceRelations(): array

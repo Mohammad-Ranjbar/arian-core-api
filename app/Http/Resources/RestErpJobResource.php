@@ -15,6 +15,7 @@ class RestErpJobResource extends JsonResource
     protected function retryFields(Request $request): array
     {
         $canRetry = in_array($this->resource->status, ['failed', 'uncertain'], true)
+            && ! $this->resource->isRolledBackBillRequest()
             && ($request->user()?->can('retry-erp-jobs') ?? false);
 
         return [

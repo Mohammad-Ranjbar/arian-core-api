@@ -39,6 +39,12 @@ class RestErpJob extends Model
         'ignored_at' => 'datetime',
     ];
 
+    public function isRolledBackBillRequest(): bool
+    {
+        return $this->model_id === null && $this->model_type === (new BillOfLading)->getMorphClass()
+            && in_array($this->endpoint, ['GroupExits', 'GroupReturns'], true);
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class)->withTrashed();

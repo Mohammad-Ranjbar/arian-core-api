@@ -1,5 +1,7 @@
 <?php
 return [
+    'unit_of_measure' => env('ERP_URL_UNIT_OF_MEASURE', "http://172.16.0.154:7048/PreBC/ODataV4/Company('Pars')/ItemUnitsofMeasure"),
+    'two_bin' => env('ERP_URL_TWO_BIN', "http://172.16.0.154:7048/PreBC/ODataV4/Company('Pars')/TwoBin"),
     'vehicle_allocation' => env('VEHICLE_ALLOCATION', "http://172.16.0.154:7048/PreBC/ODataV4/Company('Pars')/SubmitVehicleAllocation"),
     'last_location' =>env('LAST_LOCATION_URL',"http://172.16.0.154:7048/PreBC/ODataV4/Company('Pars')/LastLocationByVIN"),
     'production_line_location' =>env('PRODUCTION_LINE_LOCATION_URL',"http://172.16.0.154:7048/PreBC/ODataV4/Company('Pars')/Location"),
