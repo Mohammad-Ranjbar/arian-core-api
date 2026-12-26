@@ -50,15 +50,15 @@ class ProductionTrackingController extends Controller
 
             }
             if ($validatedData['type'] == 'enter' && $validatedData['model_type'] == 'production_lines') {
-//                $condition = !Tracking::query()
-//                    ->where('model_type', ProductionLine::class)
-//                    ->where('type', 'pbs')
-//                    ->where('vin', $validatedData['vin'])
-//                    ->where('model_id', $validatedData['model_id'])
-//                    ->exists();
-//                if ($condition) {
-//                    return $this->responseError('ابتدا باید ورود به PBS ثبت شود');
-//                }
+                $condition = !Tracking::query()
+                    ->where('model_type', ProductionLine::class)
+                    ->where('type', 'pbs')
+                    ->where('vin', $validatedData['vin'])
+                    ->where('model_id', $validatedData['model_id'])
+                    ->exists();
+                if ($condition) {
+                    return $this->responseError('ابتدا باید ورود به PBS ثبت شود');
+                }
 
 
                 $condition = Tracking::query()
@@ -85,13 +85,6 @@ class ProductionTrackingController extends Controller
                 $vehicle->update([
                     'grade' => $validatedData['grade']
                 ]);
-            }
-
-            if ($validatedData['type'] === 'enter' && $validatedData['model_type']) {
-                $this->authorize('production-tracking.' . $validatedData['model_type'] . '.enter');
-            }
-            if ($validatedData['type'] === 'exit' && $validatedData['model_type']) {
-                $this->authorize('production-tracking.' . $validatedData['model_type'] . '.exit');
             }
 
             $modelTrackingService = TrackingServiceFactory::getInstance($validatedData['model_type']);

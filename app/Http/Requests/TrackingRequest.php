@@ -4,29 +4,34 @@ namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 
 class TrackingRequest extends FormRequest
 {
 
-    /**
-     * @return bool
-     */
+    private const MODEL_TYPES = ['salons', 'production_lines', 'stations', 'inventories', 'sale_locations', 'locations'];
+    private const TYPES = ['enter', 'exit', 'pbs'];
+
     public function authorize(): bool
     {
-        return $this->user()->can('production-tracking.' . $this->input('model_type'));
+        $type = $this->input('type');
+
+        return in_array($type, self::TYPES, true)
+            && $this->user()->can("production-tracking.{$type}");
     }
 
-
-    /**
-     * @return string[]
-     */
     public function rules(): array
     {
+        $modelType = $this->input('model_type');
+        $modelIdRules = ['required'];
+        if (in_array($modelType, self::MODEL_TYPES, true)) {
+            $modelIdRules[] = Rule::exists($modelType, 'id');
+        }
 
         return [
-            'model_type' => 'bail|required|in:salons,production_lines,stations,inventories,sale_locations,locations',
-            'model_id' => 'required_if:model_type,!=,""|exists:' . $this->input('model_type') . ',id',
-            'type' => 'required|in:enter,exit,pbs',
+            'model_type' => ['bail', 'required', Rule::in(self::MODEL_TYPES)],
+            'model_id' => $modelIdRules,
+            'type' => ['required', Rule::in(self::TYPES)],
             'vin' => 'nullable',
             'user_id' => 'nullable',
             'grade' => 'nullable|in:1,2',

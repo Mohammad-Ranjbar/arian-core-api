@@ -43,27 +43,9 @@ class UpdatePermissionCommand extends Command
             'bill-of-lading.change-status.enter',
             'bill-of-lading.change-status.discharge',
 
-            'production-tracking.salons',
-            'production-tracking.stations',
-            'production-tracking.production_lines',
-            'production-tracking.sale_locations',
-            'production-tracking.inventories',
-            'production-tracking.locations',
-
-
-            'production-tracking.salons.enter',
-            'production-tracking.stations.enter',
-            'production-tracking.production_lines.enter',
-            'production-tracking.sale_locations.enter',
-            'production-tracking.inventories.enter',
-            'production-tracking.locations.enter',
-
-            'production-tracking.salons.exit',
-            'production-tracking.stations.exit',
-            'production-tracking.production_lines.exit',
-            'production-tracking.sale_locations.exit',
-            'production-tracking.inventories.exit',
-            'production-tracking.locations.exit',
+            'production-tracking.enter',
+            'production-tracking.exit',
+            'production-tracking.pbs',
 
             'vehicle.print',
             'vehicle.print.qr',
