@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\GroupPermitErpException;
 use App\Exports\TemplateExport;
 use App\Http\Requests\BillOfLadingExcelRequest;
 use App\Http\Requests\ImportBillOfLadingRequest;
@@ -18,6 +19,7 @@ use App\Models\Job;
 use App\Models\Vehicle;
 use App\Repositories\ActionLogRepository;
 use App\Repositories\BillOfLadingRepository;
+use App\Services\Erp\RestApi\RestErpJobService;
 use App\Services\SmsService;
 use Carbon\Carbon;
 use Exception;
@@ -171,7 +173,12 @@ class BillOfLadingController extends CrudController
         ];
         $job = Job::query()->create($validatedData);
 
-        ImportJob::dispatch($job->getAttribute('uuid'));
+        try {
+            ImportJob::dispatch($job->getAttribute('uuid'));
+        } catch (GroupPermitErpException $exception) {
+            return response()->json($exception->responseData(), $exception->httpStatus);
+        }
+
         return response()->json([
             'message' => 'import job created', 'data' => [
                 'uuid' => $job->getAttribute('uuid'),
@@ -271,6 +278,11 @@ class BillOfLadingController extends CrudController
             $data = new $this->resource($saveItem);
             DB::commit();
             return $data;
+        } catch (GroupPermitErpException $exception) {
+            DB::rollBack();
+            resolve(RestErpJobService::class)->preserveGroupFailure($exception);
+
+            return response()->json($exception->responseData(), $exception->httpStatus);
         } catch (Exception $exception) {
             DB::rollBack();
             return response()->json(['message' => $exception->getMessage()], 500);

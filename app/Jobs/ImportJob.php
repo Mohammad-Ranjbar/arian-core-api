@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Exceptions\GroupPermitErpException;
 use App\Models\File;
 use App\Models\Job;
 use App\Services\Importer\ImporterServiceFactory;
@@ -55,7 +56,9 @@ class ImportJob implements ShouldQueue
         if ($job && $job->getAttribute('status') !== 'finished') {
             $job->update([
                 'status' => 'failed',
-                'result' => ['message' => 'ورود اطلاعات ناموفق بود یا زمان مجاز آن به پایان رسید؛ پیش از تکرار، ردیف‌های پردازش‌شده را بررسی کنید.'],
+                'result' => $exception instanceof GroupPermitErpException
+                    ? [...$exception->responseData(), 'http_status' => $exception->httpStatus]
+                    : ['message' => 'ورود اطلاعات ناموفق بود یا زمان مجاز آن به پایان رسید؛ پیش از تکرار، ردیف‌های پردازش‌شده را بررسی کنید.'],
             ]);
         }
     }

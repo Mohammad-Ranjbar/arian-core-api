@@ -3,6 +3,7 @@
 namespace App\Services\Erp\RestApi;
 
 use App\Events\TrackingEvent;
+use App\Exceptions\GroupPermitErpException;
 use App\Exceptions\RestErpQueueException;
 use App\Http\Resources\TrackingResource;
 use App\Jobs\SendToRestErpJob;
@@ -83,7 +84,7 @@ readonly class RestErpJobService
         }
 
         if (($result['success'] ?? false)
-            || ($model instanceof BillOfLading && in_array($endpoint, ['GroupExits', 'GroupReturns'], true) && $job->status !== 'rejected')) {
+            || ($model instanceof BillOfLading && in_array($endpoint, ['GroupExits', 'GroupReturns'], true))) {
             $result['rest_erp_job_id'] = $job->getKey();
             $result['request_id'] = $job->uuid;
         }
@@ -585,10 +586,53 @@ readonly class RestErpJobService
         }
     }
 
+    /** Record the completed attempt only after the bill transaction has rolled back. */
+    public function preserveGroupFailure(GroupPermitErpException $failure): void
+    {
+        $attempt = $failure->attempt;
+        if (! $attempt || ! in_array($attempt->status, ['failed', 'uncertain', 'rejected'], true)) {
+            return;
+        }
+
+        try {
+            DB::transaction(function () use ($attempt, $failure) {
+                if (RestErpJob::query()->where('uuid', $attempt->uuid)->exists()) {
+                    return;
+                }
+
+                // Preserve the request UUID, but never point at a rolled-back (reusable) bill ID.
+                $job = $attempt->replicate();
+                $job->created_at = $attempt->created_at;
+                $job->updated_at = $attempt->updated_at;
+                $job->model_id = null;
+                $job->request_context = [
+                    ...(array) $attempt->request_context,
+                    'rolled_back_bill_code' => $this->sanitizer->text($failure->billCode, 255),
+                ];
+                $job->payload_hash = $this->payloadHash($job->uuid, $job->endpoint, (string) $job->user_id,
+                    $job->model_type, '', $job->parameters, $job->depends_on_id);
+                $job->save();
+                if ($job->status === 'failed' && $job->provider_http_status !== null) {
+                    $this->audit($job);
+                } else {
+                    $this->recordActor($job, $job->user_id);
+                }
+            });
+        } catch (Throwable $exception) {
+            // A logging failure must not replace the original ERP error in the response.
+            Log::error('ذخیره سابقه درخواست گروهی پس از لغو ثبت بارنامه ناموفق بود.', [
+                'request_id' => $attempt->uuid, 'error' => $this->sanitizer->exceptionText($exception),
+            ]);
+        }
+    }
+
     public function retry(RestErpJob $job, int $userId, bool $acknowledgeUncertain = false): RestErpJob
     {
         $retried = DB::transaction(function () use ($job, $userId, $acknowledgeUncertain) {
             $job = RestErpJob::query()->lockForUpdate()->findOrFail($job->getKey());
+            if ($job->isRolledBackBillRequest()) {
+                throw ValidationException::withMessages(['status' => 'بارنامه ثبت نشده است و ارسال مجدد این درخواست به‌تنهایی امکان‌پذیر نیست.']);
+            }
             if (! in_array($job->status, ['failed', 'uncertain'], true)) {
                 throw ValidationException::withMessages(['status' => 'فقط درخواست ناموفق یا با نتیجه نامشخص قابل ارسال مجدد است.']);
             }

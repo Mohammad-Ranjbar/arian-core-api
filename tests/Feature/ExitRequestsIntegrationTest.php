@@ -2,13 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Exceptions\GroupPermitErpException;
 use App\Exceptions\RestErpQueueException;
+use App\Http\Controllers\BillOfLadingController;
 use App\Http\Controllers\GatePermitController;
 use App\Http\Controllers\GatePermitTransferController;
 use App\Http\Resources\BillOfLadingResource;
 use App\Http\Resources\GatePermitResource;
+use App\Http\Resources\RestErpJobResource;
 use App\Jobs\SendToRestErpJob;
 use App\Models\BillOfLading;
+use App\Models\File;
 use App\Models\GatePermit;
 use App\Models\RestErpJob;
 use App\Models\Vehicle;
@@ -16,8 +20,10 @@ use App\Repositories\GatePermitRepository;
 use App\Services\CreateAutoGatePermitService;
 use App\Services\Erp\RestApi\ExitRequestsService;
 use App\Services\Erp\RestApi\GroupExitsService;
+use App\Services\Erp\RestApi\GroupReturnsService;
 use App\Services\Erp\RestApi\RestErpJobLinksService;
 use App\Services\Erp\RestApi\RestErpJobService;
+use App\Services\Importer\ImportBillOfLadingService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -30,6 +36,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Maatwebsite\Excel\Facades\Excel;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
@@ -114,7 +121,7 @@ class ExitRequestsIntegrationTest extends TestCase
         return $resource['retry_url'];
     }
 
-    private function persistedBill(): BillOfLading
+    private function createBillTables(): void
     {
         Schema::create('cars', function (Blueprint $table) {
             $table->id();
@@ -127,6 +134,11 @@ class ExitRequestsIntegrationTest extends TestCase
         Schema::table('bill_of_lading_item', fn (Blueprint $table) => $table->string('model_type')->nullable());
         (require database_path('migrations/2023_11_18_144356_create_bill_of_ladings_table.php'))->up();
         DB::table('cars')->insert(['id' => 1]);
+    }
+
+    private function persistedBill(): BillOfLading
+    {
+        $this->createBillTables();
 
         return BillOfLading::query()->create([
             'user_id' => 42, 'location_source_id' => 1, 'location_destination_id' => 2,
@@ -475,7 +487,8 @@ class ExitRequestsIntegrationTest extends TestCase
             ->push(['error' => ['code' => 'Application_DialogException', 'message' => 'Print refused.']], 400)
             ->push([], 200)
             ->push([], 200);
-        $this->persistedBill()->createAutoGatePermit([self::VIN, 'N5RT92CF6SP000482'], '2', true);
+        // Previously persisted failed jobs remain retryable.
+        resolve(GroupExitsService::class)->send(self::VIN.',N5RT92CF6SP000482', 2, 'CT004156', 2, '2', model: $this->persistedBill())->sync();
         $group = RestErpJob::query()->where('endpoint', 'GroupExits')->sole();
         $this->assertSame('failed', $group->fresh()->status);
         $this->assertDatabaseCount('gate_permits', 0);
@@ -496,22 +509,113 @@ class ExitRequestsIntegrationTest extends TestCase
         $this->soap->shouldNotHaveReceived('run');
     }
 
-    public function test_group_business_error_in_http_200_does_not_issue_permits_or_prints(): void
+    public static function groupBillErrors(): array
     {
-        Http::fake(['*' => Http::response(['error' => ['code' => 'Application_DialogException', 'message' => 'Group refused.']], 200)]);
+        $cases = [];
+        foreach (['GroupExits', 'GroupReturns'] as $endpoint) {
+            $cases[$endpoint.' business error in HTTP 200'] = [$endpoint, 200, 422, 'Application_DialogException'];
+            $cases[$endpoint.' business error'] = [$endpoint, 400, 422, 'Application_DialogException'];
+            $cases[$endpoint.' server error'] = [$endpoint, 500, 502, 'Internal_ServerError'];
+            $cases[$endpoint.' connection failure'] = [$endpoint, 0, 503, 'ERP_CONNECTION_ERROR'];
+        }
 
-        $bill = $this->persistedBill();
-        $bill->createAutoGatePermit([self::VIN, 'N5RT92CF6SP000482'], '2', true);
-        $group = RestErpJob::query()->where('endpoint', 'GroupExits')->sole();
+        return $cases;
+    }
 
-        $request = $this->retryRequest();
-        $summary = (new BillOfLadingResource($bill))->resolve($request)['rest_erp_jobs']->resolve($request);
-        $this->assertSame('sync', $group->execution_mode);
-        $this->assertSame('failed', $summary[0]['status']);
-        $this->assertSame('Application_DialogException', $summary[0]['error_code']);
-        $this->assertStringContainsString('Group refused.', $summary[0]['description']);
+    #[DataProvider('groupBillErrors')]
+    public function test_group_error_rolls_back_bill_and_returns_erp_error(string $endpoint, int $providerStatus, int $httpStatus, string $code): void
+    {
+        $this->createBillTables();
+        Schema::table('vehicles', fn (Blueprint $table) => $table->string('qc_status')->default('QC-OK'));
+        if ($endpoint === 'GroupReturns') {
+            DB::table('location_attributes')->delete();
+            DB::table('location_attributes')->insert(['location_id' => 2, 'attribute' => 'autoEnterPermit', 'value' => 'true']);
+        }
+        $requestIds = [];
+        $called = null;
+        Http::fake(function ($request) use (&$called, &$requestIds, $providerStatus, $code) {
+            $called = basename($request->url());
+            $requestIds[] = $request->header('X-Request-ID')[0];
+            $this->assertDatabaseCount('bill_of_ladings', 1);
+            $this->assertDatabaseCount('gate_permits', 0);
+            if ($providerStatus === 0) {
+                throw new \Illuminate\Http\Client\ConnectionException('Connection timed out.');
+            }
+
+            return Http::response(['error' => ['code' => $code, 'message' => 'Group refused.']], $providerStatus);
+        });
+        $request = Request::create('/api/bill-of-ladings', 'POST', [
+            'code' => 'BOL-1', 'type' => 'bodies', 'items' => [self::VIN, 'N5RT92CF6SP000482'],
+            'item_type' => '2', 'location_source_id' => 1, 'location_destination_id' => 2, 'car_id' => 1,
+        ]);
+        $this->app->instance('request', $request);
+
+        $response = resolve(BillOfLadingController::class)->store($request);
+
+        $body = $response->getData(true);
+        $this->assertSame($endpoint, $called, json_encode($body));
+        $this->assertSame($httpStatus, $response->getStatusCode());
+        $this->assertSame('BOL-1', $body['bill_of_lading_code']);
+        $this->assertSame($endpoint, $body['endpoint']);
+        $this->assertSame($code, $body['error']['code']);
+        $this->assertSame($body['message'], $body['error']['message']);
+        $this->assertStringContainsString($providerStatus ? 'Group refused.' : 'Connection timed out.', $body['message']);
+        $this->assertDatabaseCount('bill_of_ladings', 0);
+        $this->assertDatabaseCount('bill_of_lading_item', 0);
         $this->assertDatabaseCount('gate_permits', 0);
-        $this->assertDatabaseCount('rest_erp_jobs', 1);
+        $job = RestErpJob::query()->sole();
+        $this->assertSame([$job->uuid], $requestIds);
+        $this->assertSame($endpoint, $job->endpoint);
+        $this->assertSame($code, $job->error_code);
+        $this->assertSame($httpStatus, $job->http_status);
+        $this->assertSame($providerStatus ?: null, $job->provider_http_status);
+        $this->assertSame($httpStatus === 422 ? 'failed' : 'uncertain', $job->status);
+        $this->assertSame($body['message'], $job->description);
+        $this->assertSame('BOL-1', $job->request_context['rolled_back_bill_code']);
+        $this->assertNull($job->model_id);
+        $this->assertSame(self::VIN.',N5RT92CF6SP000482', $job->parameters['VINArray']);
+        $this->assertSame(1, $job->tries);
+        $this->assertDatabaseHas('rest_erp_job_actors', ['rest_erp_job_id' => $job->id, 'user_id' => 42]);
+        $this->assertSame($httpStatus === 422 ? ['rest_erp_failed'] : [], $job->actionLogs()->pluck('action')->all());
+        Auth::user()->givePermissionTo(Permission::create(['name' => 'retry-erp-jobs', 'guard_name' => 'web']));
+        $this->assertNull((new RestErpJobResource($job))->resolve($this->retryRequest())['retry_url']);
+        $this->putJson(route('rest-erp-jobs.retry', ['restErpJob' => $job->id]), ['acknowledge_uncertain_result' => true])->assertUnprocessable();
+        $this->assertSame(1, $job->fresh()->tries);
+        $this->assertSame(0, DB::transactionLevel());
+        Queue::assertNothingPushed();
+    }
+
+    public function test_group_failure_is_logged_after_the_outer_excel_transaction_rolls_back(): void
+    {
+        $this->createBillTables();
+        Http::fake(['*' => Http::response(['error' => ['code' => 'Application_DialogException', 'message' => 'Group refused.']], 400)]);
+        Excel::shouldReceive('import')->once()->andReturnUsing(function () {
+            DB::transaction(function () {
+                DB::transaction(function () {
+                    $bill = BillOfLading::query()->create([
+                        'user_id' => 42, 'location_source_id' => 1, 'location_destination_id' => 2,
+                        'code' => 'BOL-XLS', 'status' => 'new', 'car_id' => 1,
+                    ]);
+                    $bill->createAutoGatePermit([self::VIN], '2', true);
+                });
+            });
+        });
+
+        try {
+            resolve(ImportBillOfLadingService::class)->import('import-id', new File(['path' => 'input.xlsx', 'user_id' => 42]));
+            $this->fail('The failed group must abort the import.');
+        } catch (GroupPermitErpException $exception) {
+            $this->assertSame('Application_DialogException', $exception->error['code']);
+        }
+
+        $this->assertSame(0, DB::transactionLevel());
+        $this->assertDatabaseCount('bill_of_ladings', 0);
+        $this->assertDatabaseCount('gate_permits', 0);
+        $job = RestErpJob::query()->sole();
+        $this->assertSame('failed', $job->status);
+        $this->assertSame('BOL-XLS', $job->request_context['rolled_back_bill_code']);
+        $this->assertSame('rest_erp_failed', $job->actionLogs()->sole()->action);
+        Http::assertSentCount(1);
         Queue::assertNothingPushed();
     }
 
@@ -560,7 +664,7 @@ class ExitRequestsIntegrationTest extends TestCase
             $this->assertNotEmpty($exception->getMessage());
         }
         $this->assertDatabaseCount('gate_permits', 0);
-        $this->assertDatabaseCount('rest_erp_jobs', 0);
+        $this->assertSame('rejected', RestErpJob::query()->sole()->status);
         Queue::assertNothingPushed();
         Http::assertNothingSent();
     }
@@ -600,7 +704,7 @@ class ExitRequestsIntegrationTest extends TestCase
     }
 
     #[DataProvider('synchronousReturnFailures')]
-    public function test_group_return_failure_creates_no_permits_until_successful_retry(int $providerStatus, int $httpStatus, string $status): void
+    public function test_existing_failed_group_return_creates_no_permits_until_successful_retry(int $providerStatus, int $httpStatus, string $status): void
     {
         DB::table('location_attributes')->delete();
         DB::table('location_attributes')->insert(['location_id' => 2, 'attribute' => 'autoEnterPermit', 'value' => 'true']);
@@ -621,14 +725,13 @@ class ExitRequestsIntegrationTest extends TestCase
             ]], $providerStatus);
         });
 
-        $bill->createAutoGatePermit([self::VIN, 'N5RT92CF6SP000482', self::VIN], '0', true);
+        resolve(GroupReturnsService::class)->send(self::VIN.',N5RT92CF6SP000482', 'CT004156', 2, '0', model: $bill)->sync();
         $job = RestErpJob::query()->sole();
         $this->assertSame('GroupReturns', $job->endpoint);
         $this->assertSame('sync', $job->execution_mode);
         $this->assertSame($status, $job->status);
         $this->assertSame($httpStatus, $job->http_status);
         $this->assertSame('2', $job->parameters['NumberVIN']);
-        $this->assertSame([$job->id], resolve(RestErpJobLinksService::class)->forBillOfLading($bill)->modelKeys());
         $this->assertDatabaseCount('gate_permits', 0);
         Queue::assertNothingPushed();
 
@@ -640,19 +743,6 @@ class ExitRequestsIntegrationTest extends TestCase
         $this->assertDatabaseCount('rest_erp_jobs', 1);
         $this->assertDatabaseCount('gate_permits', 2);
         $this->assertSame(2, GatePermit::query()->where('type', 'enter')->where('owner_id', 42)->where('item_type', '0')->count());
-        Queue::assertNothingPushed();
-    }
-
-    public function test_group_return_business_error_in_http_200_creates_no_permits(): void
-    {
-        DB::table('location_attributes')->delete();
-        DB::table('location_attributes')->insert(['location_id' => 2, 'attribute' => 'autoEnterPermit', 'value' => 'true']);
-        Http::fake(['*' => Http::response(['error' => ['code' => 'Application_DialogException', 'message' => 'Return refused.']], 200)]);
-
-        $this->persistedBill()->createAutoGatePermit([self::VIN, 'N5RT92CF6SP000482'], '2', true);
-
-        $this->assertSame('failed', RestErpJob::query()->sole()->status);
-        $this->assertDatabaseCount('gate_permits', 0);
         Queue::assertNothingPushed();
     }
 
@@ -672,7 +762,7 @@ class ExitRequestsIntegrationTest extends TestCase
         $this->assertSame('failed', $jobs->first()->status);
     }
 
-    public function test_invalid_batch_return_rolls_back_permits_and_job(): void
+    public function test_invalid_batch_return_keeps_rejected_job_without_permits(): void
     {
         DB::table('location_attributes')->delete();
         DB::table('location_attributes')->insert(['location_id' => 2, 'attribute' => 'autoEnterPermit', 'value' => 'true']);
@@ -685,7 +775,7 @@ class ExitRequestsIntegrationTest extends TestCase
             $this->assertNotEmpty($exception->getMessage());
         }
         $this->assertDatabaseCount('gate_permits', 0);
-        $this->assertDatabaseCount('rest_erp_jobs', 0);
+        $this->assertSame('rejected', RestErpJob::query()->sole()->status);
         Queue::assertNothingPushed();
         Http::assertNothingSent();
         $this->soap->shouldNotHaveReceived('run');
@@ -1002,8 +1092,9 @@ class ExitRequestsIntegrationTest extends TestCase
         $bill = $this->persistedBill();
         $bill->vehicles()->syncWithPivotValues([self::VIN, 'N5RT92CF6SP000482'], ['type' => 'bodies']);
         Http::fakeSequence()->push([], 500)->push([], 200);
-        $bill->createAutoGatePermit([self::VIN, 'N5RT92CF6SP000482'], '2', true);
+        resolve(GroupExitsService::class)->send(self::VIN.',N5RT92CF6SP000482', 2, 'CT004156', 2, '2', model: $bill)->sync();
         $group = RestErpJob::query()->where('endpoint', 'GroupExits')->sole();
+        $bill->actionLogs()->create(['user_id' => 42, 'action' => 'rest_erp_exit_requested', 'data' => ['rest_erp_job_id' => $group->id]]);
         $this->assertSame('uncertain', $group->fresh()->status);
         $this->assertDatabaseCount('gate_permits', 0);
         $other = resolve(ExitRequestsService::class)->queue(self::VIN, 1, 'CT004156', 2);

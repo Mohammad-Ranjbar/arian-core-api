@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\GroupPermitErpException;
 use App\Models\BillOfLading;
 use App\Models\GatePermit;
 use App\Models\Location;
@@ -42,8 +43,15 @@ class CreateAutoGatePermitService
             return;
         }
         $actorId = Auth::id() ?? $billOfLading->getAttribute('user_id');
+        if ($batch) {
+            // The caller owns the bill transaction. ERP already saves successful permits atomically.
+            $this->sendGroupRequest($billOfLading, $items, $type, (string) $itemType, $actorId);
+
+            return;
+        }
+
         $returnResults = [];
-        if ($type === 'enter' && ! $batch) {
+        if ($type === 'enter') {
             $destination = (string) Location::query()->findOrFail($billOfLading->location_destination_id)->code;
             foreach ($items as $vin) {
                 if (GatePermit::query()->where('model_type', Vehicle::class)->where('model_id', $vin)->exists()) {
@@ -55,13 +63,7 @@ class CreateAutoGatePermitService
             }
         }
 
-        DB::transaction(function () use ($billOfLading, $items, $itemType, $batch, $type, $actorId, $returnResults) {
-            if ($batch) {
-                $this->sendGroupRequest($billOfLading, $items, $type, (string) $itemType, $actorId);
-
-                return;
-            }
-
+        DB::transaction(function () use ($billOfLading, $items, $itemType, $type, $actorId, $returnResults) {
             foreach ($items as $vin) {
                 if (GatePermit::query()->where('model_type', Vehicle::class)->where('model_id', $vin)->exists()) {
                     continue;
@@ -122,9 +124,14 @@ class CreateAutoGatePermitService
             ? $this->groupExits->send($vinArray, 2, $destination, count($vins), $itemType, model: $bill, userId: $actorId)->sync()
             : $this->groupReturns->send($vinArray, $destination, count($vins), $itemType, model: $bill, userId: $actorId)->sync();
 
-        // Keep the bill linked to failed attempts for reporting and explicit retry.
-        if (! isset($result['rest_erp_job_id'])) {
-            throw new Exception($result['error']['message'] ?? 'شناسه درخواست گروهی دریافت نشد.');
+        if (($result['success'] ?? false) !== true || ! isset($result['rest_erp_job_id'])) {
+            throw new GroupPermitErpException(
+                $type === 'exit' ? 'GroupExits' : 'GroupReturns',
+                (string) $bill->code,
+                $result['error'] ?? ['code' => 'ERP_INVALID_RESPONSE', 'message' => 'پاسخ درخواست گروهی بیزینس سنترال معتبر نیست.'],
+                ($result['http_status'] ?? 0) >= 400 ? $result['http_status'] : 502,
+                isset($result['request_id']) ? RestErpJob::query()->where('uuid', $result['request_id'])->first() : null,
+            );
         }
         $this->recordRequest($bill, $type, $result['rest_erp_job_id'], $actorId);
     }

@@ -3,6 +3,7 @@
 namespace App\Imports;
 
 use App\Events\JobProcessEvent;
+use App\Exceptions\GroupPermitErpException;
 use App\Exports\ResultExport;
 use App\Http\Controllers\VehicleController;
 use App\Models\BillOfLading;
@@ -94,6 +95,9 @@ class BillOfLadingImport implements ToCollection, WithMapping, WithStartRow
             DB::commit();
         } catch (Exception $exception) {
             DB::rollBack();
+            if ($exception instanceof GroupPermitErpException) {
+                throw $exception;
+            }
             logger()->error($exception->getMessage());
         }
 
