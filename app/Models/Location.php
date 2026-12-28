@@ -13,7 +13,7 @@ class Location extends Model
     /**
      * @var string[]
      */
-    protected $fillable = ['title', 'code'];
+    protected $fillable = ['title', 'code', 'reference'];
 
     /**
      * @return HasMany
