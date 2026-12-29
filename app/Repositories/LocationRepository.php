@@ -35,4 +35,15 @@ class LocationRepository extends BaseRepository
         }
     }
 
+    public function getOptions(): array
+    {
+        return $this->get('id','asc')->map(function ($item) {
+            return [
+                'id' => $item->id,
+                'title' => $item->title . ' - ' . $item->reference,
+                'code' => $item->code,
+            ];
+        })->all();
+    }
+
 }

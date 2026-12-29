@@ -50,14 +50,4 @@ class Location extends Model
         );
     }
 
-    public function getOptions(): array
-    {
-        return $this->get('id','asc')->map(function ($item) {
-            return [
-                'id' => $item->id,
-                'title' => $item->title . ' - ' . $item->reference,
-                'code' => $item->code,
-            ];
-        })->all();
-    }
 }
