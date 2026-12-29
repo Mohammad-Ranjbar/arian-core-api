@@ -46,6 +46,7 @@ use App\Filters\ProductionTestIdFilter;
 use App\Filters\QcCarModelFilter;
 use App\Filters\QcMakeCodeFilter;
 use App\Filters\QtyFilter;
+use App\Filters\ReferenceFilter;
 use App\Filters\RolesFilter;
 use App\Filters\SalonIdFilter;
 use App\Filters\SearchQByFilter;
@@ -91,6 +92,7 @@ abstract class BaseRepository
      */
     public array $filters = [
         ShipmentNumberFilter::class,
+        ReferenceFilter::class,
         CabinNoFilter::class,
         EngineNoFilter::class,
         VehicleCarModelFilter::class,
